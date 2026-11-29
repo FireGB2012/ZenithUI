@@ -770,18 +770,23 @@ internal fun MotionOptions(settings: ZenithSettings, actions: SettingsActions, o
             Column(Modifier.padding(14.dp)) {
                 Caption("Coming home")
                 Spacer(Modifier.height(10.dp))
-                Segmented(
-                    options = listOf("liquid" to "Liquid", "centre" to "Middle", "below" to "Below", "cascade" to "Cascade"),
-                    selected = settings.arrival,
-                    onSelect = { value -> change { it.copy(arrival = value) } },
+                // Zenith's four, then your own, then Make your own (see ArrivalMaker).
+                ComingHomeChoice(
+                    settings = settings,
+                    onChoose = { value -> change { it.copy(arrival = value) } },
+                    onMake = actions.arrivalMaker,
                 )
                 Spacer(Modifier.height(8.dp))
                 Note(
-                    when (settings.arrival) {
-                        "liquid" -> "Everything rises into place like liquid, on a wave out from the app you closed, or the middle as you unlock, catching its light. Tune it in Advanced animation settings."
-                        "below" -> "Everything rises into place, the foot of the page first."
-                        "cascade" -> "Everything drops in, a column at a time from the left."
-                        else -> "Everything comes in from round the middle, the middle first."
+                    when {
+                        com.gabriel.zenithui.data.MadeArrivals.inUse(settings) != null ->
+                            "Your own, as you made it. Edit it to change how everything comes home, or make another."
+                        else -> when (com.gabriel.zenithui.data.MadeArrivals.builtIn(settings.arrival)) {
+                            "liquid" -> "Everything rises into place like liquid, on a wave out from the app you closed, or the middle as you unlock, catching its light. Tune it in Advanced animation settings, or make your own."
+                            "below" -> "Everything rises into place, the foot of the page first."
+                            "cascade" -> "Everything drops in, a column at a time from the left."
+                            else -> "Everything comes in from round the middle, the middle first."
+                        }
                     }
                 )
             }

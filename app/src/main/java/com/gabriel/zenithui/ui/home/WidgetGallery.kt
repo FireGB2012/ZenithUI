@@ -79,9 +79,11 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -134,6 +136,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * The widgets, as a page of their own: every one of them drawn for real, in your theme, on your
@@ -187,6 +190,10 @@ fun WidgetGallery(
         if (picked != null) picked = null else onDismiss()
     }
 
+    // Other apps' widgets, looked for each time the gallery opens. Out here, so coming back from a
+    // showcase finds them already there rather than counting them again.
+    val apps = rememberWidgetApps(visible)
+
     val inShowcase = animateFloatAsState(if (picked != null) 1f else 0f, tween(220), label = "showcaseTitle")
     FullPage(
         visible = visible,
@@ -217,6 +224,7 @@ fun WidgetGallery(
                 Gallery(
                     settings = settings,
                     geometry = geometry,
+                    apps = apps,
                     bare = bare,
                     onBare = { bare = it },
                     scrolled = scroll,
@@ -273,6 +281,8 @@ private data class Picked(val spec: WidgetSpec, val size: WidgetSize)
 private fun Gallery(
     settings: ZenithSettings,
     geometry: HomeGeometry?,
+    /** The apps on the phone that have widgets, or null while they are being looked for. */
+    apps: List<ProviderGroup>?,
     bare: Boolean,
     onBare: (Boolean) -> Unit,
     scrolled: ScrollState,
@@ -292,9 +302,15 @@ private fun Gallery(
     val toggleSizes = remember(settings.columns, settings.rows) {
         WidgetSizes.options(Widgets.Toggles, settings.columns, settings.rows)
     }
+    // Where the page shows and where the list of other apps' widgets is in it, for the card near
+    // the top to take you down to the list. Only read when the card is tapped, so kept outside state.
+    val places = remember { arrayOfNulls<LayoutCoordinates>(2) }
+    val scope = rememberCoroutineScope()
+    val reduced = LocalMotionLevel.current.reduced
     Column(
         Modifier
             .fillMaxSize()
+            .onPlaced { places[0] = it }
             .verticalScroll(scrolled)
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -328,8 +344,33 @@ private fun Gallery(
                     .arriving(arrive, 1, card = true),
             )
         }
+        // Other apps' widgets are at the foot of the page, under Zenith's own; this says so near the
+        // top, where people looked for them and decided there were none. Gone only when no app has any.
+        if (apps == null || apps.isNotEmpty()) {
+            Column(
+                Modifier
+                    .padding(bottom = 6.dp)
+                    .arriving(arrive, 2, card = true),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GalleryHeading("FROM YOUR APPS", Modifier.padding(start = 4.dp))
+                WidgetAppsDoor(
+                    groups = apps,
+                    onOpen = {
+                        val page = places[0]
+                        val list = places[1]
+                        if (page != null && list != null && page.isAttached && list.isAttached) {
+                            // The list's top a little under the page's bar.
+                            val below = page.localPositionOf(list, Offset.Zero).y - with(density) { 8.dp.toPx() }
+                            val to = (scrolled.value + below).roundToInt().coerceIn(0, scrolled.maxValue)
+                            scope.launch { if (reduced) scrolled.scrollTo(to) else scrolled.animateScrollTo(to, Motion.sheet()) }
+                        }
+                    },
+                )
+            }
+        }
         // What the choice does is said under it, where the eye is when it is used.
-        Column(Modifier.arriving(arrive, 2)) {
+        Column(Modifier.arriving(arrive, 3)) {
             StyleHeading(Modifier.padding(start = 4.dp, bottom = 8.dp))
             StyleChoice(bare, onBare)
             Spacer(Modifier.height(10.dp))
@@ -352,7 +393,7 @@ private fun Gallery(
                         bare = bare,
                         modifier = Modifier
                             .weight(1f)
-                            .arriving(arrive, 3 + row * 2 + column, card = true),
+                            .arriving(arrive, 4 + row * 2 + column, card = true),
                         onPick = onPick,
                     )
                 }
@@ -370,7 +411,7 @@ private fun Gallery(
             bare = bare,
             modifier = Modifier
                 .fillMaxWidth()
-                .arriving(arrive, 3 + square.size, card = true),
+                .arriving(arrive, 4 + square.size, card = true),
             onPick = onPick,
         )
         // Other apps' widgets, below Zenith's own.
@@ -378,6 +419,7 @@ private fun Gallery(
         val rowDp = geometry?.let { with(density) { (it.unitHeight * ROW_UNITS).toDp().value } } ?: 100f
         val iconDp = geometry?.iconDp ?: HomeGeometry.iconSizeDp(cellDp, rowDp, settings.showLabels)
         HostedWidgetPicker(
+            groups = apps,
             cellDp = cellDp,
             rowDp = rowDp,
             iconDp = iconDp,
@@ -385,7 +427,8 @@ private fun Gallery(
             rows = settings.rows,
             modifier = Modifier
                 .padding(top = 14.dp)
-                .arriving(arrive, 4 + square.size, card = true),
+                .onPlaced { places[1] = it }
+                .arriving(arrive, 5 + square.size, card = true),
             onPick = onHosted,
         )
         Spacer(Modifier.height(28.dp))

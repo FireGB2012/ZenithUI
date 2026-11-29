@@ -150,6 +150,8 @@ class SettingsActions(
     val fontLicences: () -> Unit = {},
     /** Says what one of the Notch's permissions is for, and opens Android's page for it. */
     val notchAccess: (com.gabriel.zenithui.data.NotchAccess) -> Unit = {},
+    /** Opens the coming home maker on one of yours, or on a new one for null. */
+    val arrivalMaker: (com.gabriel.zenithui.data.MadeArrival?) -> Unit = {},
 )
 
 /**

@@ -88,6 +88,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
@@ -276,6 +277,9 @@ private const val LOOK_DUE_WAIT_MS = 1500L
  * arrival, so the question comes up over a page that has settled.
  */
 private const val NEW_LOOK_WAIT_MS = 1200L
+
+/** How long after Use it in the coming home maker the home screen comes home on it: as Settings starts to go. */
+private const val USE_ARRIVAL_WAIT_MS = 150L
 
 private sealed interface HomeSheet {
     data class DrawerApp(val key: String) : HomeSheet
@@ -525,6 +529,8 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
     LaunchedEffect(widgetsOpen) { if (!widgetsOpen) stackOnto = null }
     // And the widget maker, over the gallery or straight over the home screen, while it is open.
     var makerOpen by remember { mutableStateOf<MakerOpen?>(null) }
+    // And the coming home maker, over Settings, while it is open.
+    var arrivalMakerOpen by remember { mutableStateOf<com.gabriel.zenithui.ui.settings.ArrivalMakerOpen?>(null) }
     // The home screen fades out and sinks back under either of them, exactly as far as it is covered:
     // as they come up, and as they are pulled away again by a finger.
     val homeCover = remember { HomeCover() }
@@ -598,6 +604,15 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
     val homeTilt = remember(liveTilt) { com.gabriel.zenithui.ui.theme.HeldTilt(liveTilt, drawerCovers) }
     val homeParallax = remember(liveParallax) { com.gabriel.zenithui.ui.theme.HeldTilt(liveParallax, drawerCovers) }
     val drawerTilt = remember(liveTilt) { com.gabriel.zenithui.ui.theme.HeldTilt(liveTilt, drawerMoving) }
+    // Behind the drawer and the library the home screen only sinks back and fades, so it is drawn once
+    // into a picture of its own (HeldPicture) and that picture is what sinks and fades, instead of every
+    // pane of glass, icon and name on it being drawn again on every frame of the swipe. Its glass
+    // keeps the wallpaper it was showing meanwhile, so nothing in that picture changes.
+    val homeGlassPlace = remember {
+        object : com.gabriel.zenithui.ui.theme.GlassPlace {
+            override val held: Boolean get() = drawerCovers.value
+        }
+    }
 
     fun showSheet(next: HomeSheet) {
         sheet = next
@@ -938,20 +953,30 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
      * into, worked out as Zenith comes forward. With none, as after an unlock, the middle.
      */
     val arrivalFrom = remember { arrayOfNulls<Offset>(1) }
+    /** Shuffled, which order one of yours comes in this time: another every arrival. */
+    val arrivalSeed = remember { IntArray(1) }
     val power = remember(context) { context.getSystemService(android.os.PowerManager::class.java) }
 
     /**
-     * The wave to come home on, when Coming home is Liquid, from [arrivalFrom] or the middle of the
-     * screen, on the numbers in Advanced animation settings. Its light runs on the one ring of light,
-     * so the screen is measured for it as the ring itself is.
+     * The wave to come home on, when Coming home is Liquid or one of yours, from [arrivalFrom] or
+     * the middle of the screen: Liquid on the numbers in Advanced animation settings, one of yours as
+     * you made it, at their Speed. Its light runs on the one ring of light, so the screen is measured
+     * for it as the ring itself is. Read from the settings as they are this moment, so one of yours
+     * just made Coming home is the one that plays. One that is gone comes home as Liquid.
      */
     fun liquidWave(): LiquidWave? {
-        if (settings.arrival != LiquidArrival.STYLE) return null
+        val now = viewModel.settings.value
+        val made = com.gabriel.zenithui.data.MadeArrivals.inUse(now)
+        if (made == null && com.gabriel.zenithui.data.MadeArrivals.builtIn(now.arrival) != LiquidArrival.STYLE) return null
         val width = drawerWidthPx.takeIf { it > 0f } ?: hostView.width.toFloat()
         val height = drawerHeightPx.takeIf { it > 0f } ?: hostView.height.toFloat()
-        glassRing.screen = androidx.compose.ui.geometry.Size(width, height)
+        val screen = androidx.compose.ui.geometry.Size(width, height)
+        glassRing.screen = screen
         glassRing.density = ringDensity
         val at = arrivalFrom[0] ?: Offset(width / 2f, height / 2f)
+        if (made != null) {
+            return LiquidArrival.wave(made, at, screen, liveTuning, pxPerDp, ++arrivalSeed[0]) { from, light -> glassRing.reachFrom(from, light) }
+        }
         return LiquidArrival.wave(at, liveTuning, pxPerDp) { glassRing.reachFrom(at, it) }
     }
 
@@ -969,6 +994,15 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             // Arrived: past the end of every style, so a change of style finds nothing part way in.
             arrivalClock.snapTo(FlyIn.AT_REST)
         }
+    }
+
+    /** Comes home there and then, as after an unlock: for one of yours, just made Coming home in the maker. */
+    fun comeHomeNow() {
+        if (liveMotion.reduced) return
+        arrivalDepth.floatValue = FlyIn.FULL
+        arrivalFrom[0] = null
+        arrivalPending[0] = true
+        arrive()
     }
 
     /**
@@ -994,6 +1028,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
     LaunchedEffect(Unit) {
         viewModel.lookPut.collect {
             settingsOpen = false
+            arrivalMakerOpen = null
             hideSheet()
             pagerState.scrollToPage(0)
             if (!liveMotion.reduced) {
@@ -2581,7 +2616,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                 closeSearch()
                 return@LaunchedEffect
             }
-            val busy = (card != null && cardOpening) || sheetVisible || settingsOpen || widgetsOpen || makerOpen != null ||
+            val busy = (card != null && cardOpening) || sheetVisible || settingsOpen || widgetsOpen || makerOpen != null || arrivalMakerOpen != null ||
                 folderUp != null || drawer.value > 0.02f || resizingId != null || ambient || askingNewLook || searchOpen ||
                 holdMenu.open != null || alert != null || editing || customising
             val action = Gestures.actionFor(Gestures.HOME, viewModel.settings.value.gestures, lockHelper)
@@ -2593,8 +2628,9 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             endEdit()
             settingsOpen = false
             widgetsOpen = false
-            // What was being made is kept as it goes (see WidgetMaker).
+            // What was being made is kept as it goes (see WidgetMaker, ArrivalMaker).
             makerOpen = null
+            arrivalMakerOpen = null
             closeFolder()
             closeDrawer()
             closeSearch()
@@ -3121,22 +3157,29 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             // it fades in over it (see DrawerFrost), and that copy is drawn from this same layer. In a
             // theme that blurs nothing it goes out as its veil comes in, so the drawer stands over the
             // wallpaper rather than over the icons it has just covered.
+            // Behind the drawer it is also held as one picture (HeldPicture): drawn once as the drawer
+            // comes over it, then only faded and sunk with the layers round it.
             Box(
                 Modifier
                     .fillMaxSize()
                     .then(
                         when {
                             canFrost -> Modifier
-                                .graphicsLayer { alpha = DrawerFrost.sharpAlpha(frost.value) }
+                                .graphicsLayer {
+                                    alpha = DrawerFrost.sharpAlpha(frost.value)
+                                    compositingStrategy = HeldPicture.strategy(drawerShown, androidx.compose.ui.graphics.CompositingStrategy.Auto)
+                                }
                                 .drawWithContent {
                                     homeLayer.record { this@drawWithContent.drawContent() }
                                     drawLayer(homeLayer)
                                 }
                             blurBehind <= 0.dp -> Modifier.graphicsLayer {
                                 alpha = DrawerFrost.sharpAlpha(frost.value)
-                                compositingStrategy = fade
+                                compositingStrategy = HeldPicture.strategy(drawerShown, fade)
                             }
-                            else -> Modifier
+                            else -> Modifier.graphicsLayer {
+                                compositingStrategy = HeldPicture.strategy(drawerShown, androidx.compose.ui.graphics.CompositingStrategy.Auto)
+                            }
                         }
                     )
             ) {
@@ -3152,6 +3195,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                 LocalGlassRing provides glassRing,
                 com.gabriel.zenithui.ui.theme.LocalTilt provides homeTilt,
                 com.gabriel.zenithui.ui.theme.LocalParallax provides homeParallax,
+                com.gabriel.zenithui.ui.theme.LocalGlassPlace provides homeGlassPlace,
             ) {
             HomeLayout(
                 // The page and the gestures made on it. Nothing is written above it any more; while
@@ -3228,12 +3272,15 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                                     )
                                 },
                         ) {
+                            // Where the pages stand, for a page's glass to find where it will rest.
+                            val pagerSpot = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
                             HorizontalPager(
                                 state = pagerState,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .nestedScroll(libraryPull)
                                     .onGloballyPositioned { coords ->
+                                        pagerSpot[0] = coords
                                         val topLeft = coords.positionInRoot()
                                         pagerBounds = androidx.compose.ui.geometry.Rect(
                                             offset = topLeft,
@@ -3260,10 +3307,19 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                                 // With movement reduced a page simply slides.
                                 val effect = if (motion.reduced) "slide" else settings.pageEffect
                                 val pageItems = remember(layout, page) { layout.filter { it.page == page } }
+                                // In Lite a page is one picture while the pages turn, and its glass
+                                // shows the wallpaper of where it will rest (PageEffects.held).
+                                val outerPlace = com.gabriel.zenithui.ui.theme.LocalGlassPlace.current
+                                val pageGlass = remember(pagerState, outerPlace) {
+                                    com.gabriel.zenithui.ui.theme.GlassAtRest({ pagerState.isScrollInProgress }, outerPlace)
+                                }
                                 // The page coming in is drawn over the one being left, going back as
                                 // well as going on: the pager alone draws them left to right. Set out
                                 // here, so the page itself is not composed again as the swipe ends.
                                 Box(Modifier.fillMaxSize().zIndex(PageEffects.over(leaving))) {
+                                androidx.compose.runtime.CompositionLocalProvider(
+                                    com.gabriel.zenithui.ui.theme.LocalGlassPlace provides if (lite) pageGlass else outerPlace,
+                                ) {
                                 HomePage(
                                     page = page,
                                     // The page that is in view at rest: the one things are dropped on.
@@ -3307,7 +3363,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                                     dropPlan = dropPlan,
                                     freePlacement = settings.freeform && plus.active,
                                     animateEntrance = entrance,
-                                    pageOffset = if (PageEffects.parallax(effect)) offsetNow else NO_PAGE_OFFSET,
+                                    pageOffset = if (PageEffects.drifts(effect, lite)) offsetNow else NO_PAGE_OFFSET,
                                     arrivalClock = { arrivalClock.value },
                                     arrivalDepth = { arrivalDepth.floatValue },
                                     arrivalWave = { arrivalWave.value },
@@ -3318,9 +3374,13 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                                         .graphicsLayer {
                                             // Which page the swipe started on is read here too, so
                                             // the layer changes with it and the page is not composed.
-                                            val turn = PageEffects.transform(effect, offsetNow(), page == pagerState.settledPage)
+                                            val offset = offsetNow()
+                                            val turn = PageEffects.transform(effect, offset, page == pagerState.settledPage)
                                             alpha = turn.alpha
-                                            compositingStrategy = fade
+                                            compositingStrategy = HeldPicture.strategy(
+                                                PageEffects.held(lite, pagerState.isScrollInProgress, offset),
+                                                fade,
+                                            )
                                             scaleX = turn.scale * turn.squash
                                             scaleY = turn.scale
                                             rotationY = turn.rotationY
@@ -3331,8 +3391,14 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                                             // shape instead of flaring out towards the eye.
                                             cameraDistance = 14f * this.density
                                         }
+                                        // Where the page is now, and where it will rest, for its glass.
+                                        .onPlaced {
+                                            pageGlass.moves = it
+                                            pageGlass.rests = pagerSpot[0]
+                                        }
                                         .padding(horizontal = PAGE_MARGIN, vertical = 4.dp),
                                 )
+                                }
                                 }
                             }
 
@@ -3522,9 +3588,18 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         // blurred copy would be while the home screen goes out, so what is behind the drawer and the
         // library is quiet, not bare. Over the whole screen, not inside the home screen: that sinks
         // back as they open, and the veil went with it, a frame standing in from every edge.
+        // It fades on a layer of its own, so a frame of the swipe only changes how much of it is seen.
         if (blurBehind <= 0.dp && frosting) {
             val veil = palette.backdrop.first()
-            Box(Modifier.fillMaxSize().drawBehind { drawRect(veil, alpha = DrawerFrost.veil(frost.value)) })
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = DrawerFrost.veilShown(frost.value)
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    }
+                    .drawBehind { drawRect(veil, alpha = DrawerFrost.VEIL) }
+            )
         }
         // ------------------------------------------------------------ page overview
         // The page in view is read inside, so a swipe composes the overview's corner of the home
@@ -3584,6 +3659,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                 settings = settings,
                 focusSearch = focusSearch,
                 progress = drawerNow,
+                moving = { drawerMoving.value },
                 onDrag = { delta -> dragDrawer(delta) },
                 onDragStopped = { velocity -> settleDrawer(velocity) },
                 onOpen = {
@@ -3881,7 +3957,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         // ------------------------------------------------------------ settings
         SettingsScreen(
             visible = settingsOpen,
-            covered = sheetVisible,
+            covered = sheetVisible || arrivalMakerOpen != null,
             settings = settings,
             plus = plus,
             preview = homePreview,
@@ -3912,6 +3988,15 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                     if (PictureService.enabled(context)) PictureService.openSettings(context) else showSheet(HomeSheet.AppPictures)
                 },
                 notchAccess = { which -> showSheet(HomeSheet.NotchAccess(which)) },
+                arrivalMaker = { design ->
+                    val made = viewModel.settings.value.madeArrivals
+                    when {
+                        design != null -> arrivalMakerOpen = com.gabriel.zenithui.ui.settings.ArrivalMakerOpen(design, isNew = false)
+                        com.gabriel.zenithui.data.MadeArrivals.canMakeMore(made) ->
+                            arrivalMakerOpen = com.gabriel.zenithui.ui.settings.ArrivalMakerOpen.fresh(made)
+                        else -> Toast.makeText(context, "You've made as many as there can be. Delete one to make another.", Toast.LENGTH_SHORT).show()
+                    }
+                },
                 // Saving, switching, scheduling and sharing are Plus; opening a code and
                 // deleting a Look of your own never are.
                 looks = LookActions(
@@ -3943,6 +4028,27 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             ),
             onDismiss = { settingsOpen = false },
             looks = looks,
+        )
+
+        // ------------------------------------------------------------ the coming home maker
+        com.gabriel.zenithui.ui.settings.ArrivalMaker(
+            open = arrivalMakerOpen,
+            settings = settings,
+            preview = homePreview,
+            onKeep = viewModel::keepMadeArrival,
+            onUse = { design ->
+                viewModel.useMadeArrival(design)
+                arrivalMakerOpen = null
+                settingsOpen = false
+                // Played on the real home screen as the pages go, so the first thing seen is what
+                // an unlock now looks like.
+                scope.launch {
+                    delay(USE_ARRIVAL_WAIT_MS)
+                    comeHomeNow()
+                }
+            },
+            onDelete = { design -> viewModel.deleteMadeArrival(design.id) },
+            onClose = { arrivalMakerOpen = null },
         )
 
         // ------------------------------------------------------------ widgets

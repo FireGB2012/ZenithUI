@@ -172,6 +172,19 @@ Smoother on phones in Lite.
 - A frame check under Settings, Performance shows how smoothly your home screen runs
 ```
 
+For 4.1 (119), if 4.0.2 (118) is already up: the new icon, other apps' widgets and tablets, the
+coming home maker and a smoother drawer in Lite (439 characters). If only 4.0.1 (116) is up,
+4.1 has everything in 4.0.2 too: its Lite line covers both.
+
+```
+Zenith 4.1: make your own coming home.
+- Make your own unlock animation: start from Liquid, Pop, Rise, Rain, Spin, Flip, Zoom or Scatter and change how it moves
+- A new Zenith icon that fits every icon shape, themed icons too
+- Other apps' widgets are easier to find, at the top of Widgets, and more of them show up
+- Turn a tablet or foldable round and back, and everything stays where it was
+- Smoother app drawer and page swipes in Lite
+```
+
 The full description doesn't name Zenith Connect yet. It is at 3,968 of 4,000 characters, so a
 paragraph on Connect needs something else cut first.
 

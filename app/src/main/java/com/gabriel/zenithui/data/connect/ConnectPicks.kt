@@ -107,6 +107,16 @@ data class News(val version: String, val date: String, val title: String, val li
 object ConnectNews {
     val all: List<News> = listOf(
         News(
+            "4.1", "29 Nov 2026", "Make your own coming home",
+            listOf(
+                "Settings, Motion & feel, Coming home has Make your own: start from Liquid, Pop, Rise, Rain, Spin, Flip, Zoom or Scatter, then change how your home screen moves, spins, fades and bounces in. Keep up to twelve of yours.",
+                "Zenith has a new icon, the Rising Z. It fills whatever icon shape your phone uses, and has a themed version too.",
+                "Other apps' widgets are easier to find: App widgets sits near the top of Widgets, and more of your apps' widgets show up in it.",
+                "Turn a tablet or a foldable round and back again, and everything on your home screen is where it was.",
+                "In Lite, pulling up the drawer and swiping pages are smoother: the home screen and each page move as one picture, instead of being drawn again on every frame.",
+            ),
+        ),
+        News(
             "4.0.2", "21 Nov 2026", "Smoother in Lite",
             listOf(
                 "In Lite, a wallpaper that moves holds still while you swipe, open the drawer or open an app, then carries on from where it stopped, so the phone draws one thing at a time.",

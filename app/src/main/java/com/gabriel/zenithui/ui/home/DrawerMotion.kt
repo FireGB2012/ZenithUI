@@ -1,5 +1,6 @@
 package com.gabriel.zenithui.ui.home
 
+import androidx.compose.ui.graphics.CompositingStrategy
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
@@ -54,6 +55,38 @@ object DrawerRise {
 
     /** How long after the drawer began to open the last of [count] apps has settled: the clock stops then. */
     fun totalMs(count: Int, columns: Int): Int = if (count <= 0) 0 else turn(count - 1, columns) + SETTLE_MS
+
+    /**
+     * Whether the apps rise in one by one as the drawer opens: not in Lite, where every one of them
+     * would be drawn again on every frame of the opening, and the whole drawer with them. There they
+     * come in with the drawer, already in their places, and the drawer moves as one piece
+     * ([DrawerSlide]).
+     */
+    fun oneByOne(lite: Boolean): Boolean = !lite
+}
+
+/**
+ * Something that only moves, sinks, grows or fades as one while nothing on it changes: the home
+ * screen behind the drawer and the library, and in Lite the drawer sliding in ([DrawerSlide]) and a
+ * page turning (PageEffects.held). While [held] it is drawn once into a picture of its own, and that
+ * picture is what moves: a frame of the swipe moves one picture instead of drawing every pane of
+ * glass, icon and name on it again. Its glass keeps one wallpaper meanwhile (see GlassPlace), so
+ * nothing in the picture changes. Otherwise it is drawn as [otherwise] says.
+ */
+object HeldPicture {
+    fun strategy(held: Boolean, otherwise: CompositingStrategy): CompositingStrategy =
+        if (held) CompositingStrategy.Offscreen else otherwise
+}
+
+/**
+ * The drawer moving as one piece, in Lite: drawn once into a picture as it sets off ([HeldPicture]),
+ * and then only that picture is moved, faded or grown until it is still. Its glass shows the
+ * wallpaper of where it will rest (GlassAtRest); once it is still it is drawn as it is again, its
+ * glass true to where it is.
+ */
+object DrawerSlide {
+    /** Whether the drawer is held as one picture now: in Lite, while it moves. */
+    fun held(lite: Boolean, moving: Boolean): Boolean = lite && moving
 }
 
 /**
@@ -97,4 +130,10 @@ object DrawerFrost {
 
     /** How much of the page's veil is over the wallpaper with the blurred copy [amount] of the way in. */
     fun veil(amount: Float): Float = VEIL * amount.coerceIn(0f, 1f)
+
+    /**
+     * How much of the veil's layer is shown, its page drawn at [VEIL] in it: the same veil, faded by
+     * the layer, so a frame of the swipe changes only how much of it is seen and draws nothing again.
+     */
+    fun veilShown(amount: Float): Float = amount.coerceIn(0f, 1f)
 }

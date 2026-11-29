@@ -2,15 +2,24 @@ package com.gabriel.zenithui.ui.home
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import com.gabriel.zenithui.data.AnimationTuning
+import com.gabriel.zenithui.data.ArrivalFlips
+import com.gabriel.zenithui.data.ArrivalMoves
+import com.gabriel.zenithui.data.ArrivalStarts
+import com.gabriel.zenithui.data.MadeArrival
 import com.gabriel.zenithui.data.Tune
 import com.gabriel.zenithui.ui.theme.RingStyle
+import com.gabriel.zenithui.ui.theme.ringReach
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -25,6 +34,9 @@ import kotlin.math.sqrt
  * One wave for the whole screen, worked out once as it sets off: each thing only asks it how far on
  * it is ([LiquidSpot]), on the home screen's one arrival clock, so forty icons are still one
  * animation, and the clock ticking composes nothing.
+ *
+ * A way of coming home you made ([MadeArrival]) is a wave too, with a shape of its own ([made]):
+ * what comes in first, where from, and how turned. Without one it is Zenith's own Liquid.
  */
 @Immutable
 class LiquidWave(
@@ -43,9 +55,15 @@ class LiquidWave(
     val pull: Float,
     /** How long before the wave's front reaches something it starts to rise, in milliseconds. */
     val leadMs: Float,
+    /**
+     * From the first thing setting off to the last, in milliseconds, give or take [leadMs]: as long
+     * as the light takes to run all the way, unless it is a way you made that does not keep step
+     * with its light.
+     */
+    val runMs: Float = light.durationMs,
+    /** The shape of a way of coming home you made, or null for Zenith's own Liquid. */
+    val made: MadeShape? = null,
 ) {
-    /** How long the front takes to run all the way, in milliseconds. */
-    val runMs: Float get() = light.durationMs
 
     /** How long one thing takes from setting off to being still, to within a hair, in milliseconds. */
     val settleMs: Float = LiquidArrival.settleMs(stiffness, damping)
@@ -53,8 +71,8 @@ class LiquidWave(
     /** When everything is still, the last of it in the farthest corner: the end of the arrival. */
     val totalMs: Float = (runMs - leadMs).coerceAtLeast(0f) + settleMs
 
-    /** How far out the front is at [clockMs] on the arrival clock, in pixels. */
-    fun front(clockMs: Float): Float = reach * light.spreadAt(if (runMs > 0f) clockMs / runMs else 1f)
+    /** How far out the front of the light is at [clockMs] on the arrival clock, in pixels. */
+    fun front(clockMs: Float): Float = reach * light.spreadAt(if (light.durationMs > 0f) clockMs / light.durationMs else 1f)
 
     /** When something [distance] pixels from [centre] sets off, in milliseconds on the arrival clock. */
     fun delayMs(distance: Float): Float {
@@ -74,7 +92,46 @@ class LiquidWave(
 
     /** How big something is [out] from its place: [from] as it sets off, its own size in its place. */
     fun scaleAt(out: Float): Float = 1f - (1f - from) * out
+
+    /** How solid something is [out] from its place: faded in, unless it is a way you made that does not fade. */
+    fun alphaOf(out: Float): Float = if (made == null || made.fade) LiquidArrival.alphaAt(out) else 1f
+
+    /** How far round something [out] from its place is turned, in degrees: none for Liquid, none in its place. */
+    fun spinAt(out: Float): Float = (made?.spin ?: 0f) * out
+
+    /** How far it is turned over sideways, like a door (about the up and down line through its middle). */
+    fun flipYAt(out: Float): Float = if (made?.flip == ArrivalFlips.SIDE) LiquidArrival.FLIP_DEGREES * out else 0f
+
+    /** How far it is turned over forwards, like a card (about the line across its middle). */
+    fun flipXAt(out: Float): Float = if (made?.flip == ArrivalFlips.FORWARD) LiquidArrival.FLIP_DEGREES * out else 0f
 }
+
+/**
+ * What a way of coming home you made is, beyond what every [LiquidWave] has: worked out once as it
+ * sets off, in pixels and milliseconds at the pace in use.
+ */
+@Immutable
+class MadeShape(
+    /** What comes in first: see [ArrivalStarts]. */
+    val start: String,
+    /** Where each thing comes from: see [ArrivalMoves]. */
+    val move: String,
+    /** How far, in pixels: the whole of it below, above or beside its place, and towards or away from [middle] once far enough out. */
+    val distance: Float,
+    /** How far round it is turned as it sets off, in degrees. */
+    val spin: Float,
+    /** Whether it turns over as it comes: see [ArrivalFlips]. */
+    val flip: String,
+    val fade: Boolean,
+    /** The screen, in pixels, for coming in from its edges. */
+    val screen: Size,
+    /** The middle of the screen, or the icon of the app just closed: what is towards and away from. */
+    val middle: Offset,
+    /** How far out from [middle] something is moved the whole [distance] towards or away from it, in pixels. */
+    val span: Float,
+    /** Shuffled, the order this time. */
+    val seed: Int,
+)
 
 /**
  * One thing on the home screen as a [LiquidWave] meets it: when it sets off, and where from, worked
@@ -98,6 +155,11 @@ class LiquidSpot {
     fun meet(wave: LiquidWave, at: () -> Offset) {
         if (met === wave) return
         met = wave
+        val made = wave.made
+        if (made != null) {
+            meetMade(wave, made, at().takeIf { it.isSpecified } ?: made.middle)
+            return
+        }
         val middle = at()
         val dx = if (middle.isSpecified) middle.x - wave.centre.x else 0f
         val dy = if (middle.isSpecified) middle.y - wave.centre.y else 0f
@@ -115,6 +177,69 @@ class LiquidSpot {
 
     /** How far from its place it is at [clockMs] on the wave it last met: 0 with none met. */
     fun out(clockMs: Float): Float = met?.out(clockMs, delayMs) ?: 0f
+
+    /** Meets a way of coming home you made, with its middle at [at]. */
+    private fun meetMade(wave: LiquidWave, made: MadeShape, at: Offset) {
+        val run = wave.runMs
+        val screen = made.screen
+        fun across(part: Float, whole: Float) = if (whole > 0f) (part / whole).coerceIn(0f, 1f) else 0f
+        // Out from (or in to) the middle, or the app's icon.
+        val dx = at.x - made.middle.x
+        val dy = at.y - made.middle.y
+        val distance = hypot(dx, dy)
+        delayMs = when (made.start) {
+            // As Liquid: as the light reaches it, a moment before.
+            ArrivalStarts.MIDDLE -> wave.delayMs(hypot(at.x - wave.centre.x, at.y - wave.centre.y))
+            // The farther out, the sooner, and the middle last.
+            ArrivalStarts.EDGES -> (1f - across(distance, ringReach(made.middle, screen))) * run
+            // Straight across from the edge, at an even pace.
+            ArrivalStarts.TOP -> across(at.y, screen.height) * run
+            ArrivalStarts.BOTTOM -> (1f - across(at.y, screen.height)) * run
+            ArrivalStarts.LEFT -> across(at.x, screen.width) * run
+            ArrivalStarts.RIGHT -> (1f - across(at.x, screen.width)) * run
+            ArrivalStarts.SHUFFLE -> LiquidArrival.shuffled(at, made.seed) * run
+            else -> 0f
+        }
+        // Where it sets off from. Zero is written as zero, not as a turned-round nothing.
+        when (made.move) {
+            ArrivalMoves.MIDDLE, ArrivalMoves.OUTSIDE -> if (distance > 0.5f) {
+                val way = if (made.move == ArrivalMoves.MIDDLE) -1f else 1f
+                val far = made.distance * (if (made.span > 0f) (distance / made.span).coerceIn(0f, 1f) else 1f)
+                startX = way * dx / distance * far
+                startY = way * dy / distance * far
+            } else {
+                startX = 0f
+                startY = 0f
+            }
+            ArrivalMoves.BELOW -> { startX = 0f; startY = made.distance }
+            ArrivalMoves.ABOVE -> { startX = 0f; startY = -made.distance }
+            ArrivalMoves.LEFT -> { startX = -made.distance; startY = 0f }
+            ArrivalMoves.RIGHT -> { startX = made.distance; startY = 0f }
+            else -> { startX = 0f; startY = 0f }
+        }
+    }
+}
+
+/**
+ * Puts something [out] from its place on [wave] on this layer, as [spot] met the wave: moved, grown
+ * and faded on top of what the layer already has, and for a way you made, turned. Only the layer is
+ * set, so the clock ticking composes nothing, and Liquid sets nothing it did not always set.
+ */
+fun GraphicsLayerScope.arriveOn(wave: LiquidWave, spot: LiquidSpot, out: Float) {
+    translationX += spot.startX * out
+    translationY += spot.startY * out
+    val grown = wave.scaleAt(out)
+    scaleX *= grown
+    scaleY *= grown
+    alpha *= wave.alphaOf(out)
+    val made = wave.made ?: return
+    if (made.spin != 0f) rotationZ += wave.spinAt(out)
+    if (made.flip != ArrivalFlips.NONE) {
+        rotationX += wave.flipXAt(out)
+        rotationY += wave.flipYAt(out)
+        // As far back as the pages turn with, so it turns over rather than looming out of the screen.
+        cameraDistance = LiquidArrival.FLIP_CAMERA_DP * density
+    }
 }
 
 object LiquidArrival {
@@ -133,6 +258,15 @@ object LiquidArrival {
 
     /** However slack the spring, the arrival is over in this long. */
     const val LONGEST_SETTLE_MS = 4000f
+
+    /** How far over something that turns over as it comes is as it sets off: edge on, unseen. */
+    const val FLIP_DEGREES = 90f
+
+    /** How far back the camera is from something turning over, in dp: as far as the page turns have it. */
+    const val FLIP_CAMERA_DP = 14f
+
+    /** However quick the spread, its light runs for at least this long, at the pace as written, so there is a moment of it to see. */
+    const val LEAST_LIGHT_MS = 300f
 
     /** The light of the wave: across the screen in the time set, at the pace set, as bright as set. */
     fun light(tuning: AnimationTuning): RingStyle =
@@ -155,6 +289,75 @@ object LiquidArrival {
             pull = tuning[Tune.ArrivePull] * pxPerDp,
             leadMs = LEAD_MS / tuning.pace,
         )
+    }
+
+    /**
+     * The wave for [design], a way of coming home you made, from [from] (the icon of the app being
+     * closed, or the middle of [screen]), at the Speed of Advanced animation settings: its times
+     * divided by it and its spring stiffened by its square, as Liquid's are. [reach] is how far a
+     * light of that style runs from somewhere (`GlassRing.reachFrom`). Shuffled, [seed] is the order.
+     *
+     * Made from Liquid's own numbers, it is Liquid exactly.
+     */
+    fun wave(
+        design: MadeArrival,
+        from: Offset,
+        screen: Size,
+        tuning: AnimationTuning,
+        pxPerDp: Float,
+        seed: Int = 0,
+        reach: (Offset, RingStyle) -> Float,
+    ): LiquidWave {
+        val pace = tuning.pace
+        val start = ArrivalStarts.of(design.start)
+        val spread = design.spreadMs / pace
+        val light = RingStyle.arrive(max(spread, LEAST_LIGHT_MS / pace), design.light)
+        // The light runs from where it starts: the middle, the app's icon, or the middle of the edge.
+        val centre = when (start) {
+            ArrivalStarts.TOP -> Offset(screen.width / 2f, 0f)
+            ArrivalStarts.BOTTOM -> Offset(screen.width / 2f, screen.height)
+            ArrivalStarts.LEFT -> Offset(0f, screen.height / 2f)
+            ArrivalStarts.RIGHT -> Offset(screen.width, screen.height / 2f)
+            else -> from
+        }
+        val distance = design.distance * pxPerDp
+        val shape = MadeShape(
+            start = start,
+            move = ArrivalMoves.of(design.move),
+            distance = distance,
+            spin = design.spin,
+            flip = ArrivalFlips.of(design.flip),
+            fade = design.fade,
+            screen = screen,
+            middle = from,
+            span = reach(from, light) * PULL_SPAN,
+            seed = seed,
+        )
+        return LiquidWave(
+            centre = centre,
+            reach = reach(centre, light),
+            light = light,
+            stiffness = design.stiffness * pace * pace,
+            damping = design.damping,
+            from = design.size,
+            pull = distance,
+            // Only the light from the middle is kept step with, a moment ahead of it, as Liquid is.
+            leadMs = if (start == ArrivalStarts.MIDDLE) LEAD_MS / pace else 0f,
+            runMs = if (start == ArrivalStarts.TOGETHER) 0f else spread,
+            made = shape,
+        )
+    }
+
+    /**
+     * Shuffled, when something at [at] sets off, as a share of the spread: from where it is and
+     * [seed] alone, so it is the same the whole way through one arrival and another on the next.
+     */
+    fun shuffled(at: Offset, seed: Int): Float {
+        var h = seed * -0x61c88647 xor (at.x.roundToInt() * 73856093) xor (at.y.roundToInt() * 19349663)
+        h = (h xor (h ushr 16)) * -0x7a143595
+        h = (h xor (h ushr 13)) * -0x3d4d51cb
+        h = h xor (h ushr 16)
+        return (h ushr 8) / 16_777_216f
     }
 
     /** How solid something is [out] from its place: not there at all as it sets off, quickly most of the way. */

@@ -42,6 +42,13 @@
         <intent>
             <action android:name="com.novalauncher.THEME" />
         </intent>
+        <!-- Apps with widgets. Android lists widgets only from apps Zenith can see, and the drawer's
+             query above sees only apps with an icon in the drawer, so the gallery missed widgets
+             from apps with none. This sees each app whose widgets are open to other apps; one that
+             keeps them closed stays hidden unless Zenith can see it some other way. -->
+        <intent>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        </intent>
     </queries>
 
     <application

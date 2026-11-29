@@ -56,6 +56,13 @@ settings are still kept, for old backups and Looks.)
   need is left under its last row, above Search, as an iPhone leaves it. From 600 dp across, a tablet
   or an unfolded phone, it is Balanced. Compact, Balanced, Roomy and Custom are still there, with the
   numbers they always had.
+- **Tablets and folding phones** — the grid is worked out from the screen, so a tablet gets more
+  cells, not bigger ones: an 11-inch tablet is eight by seven upright and twelve by four on its side,
+  and an unfolded Fold eight by five. Android 16 turns every app on a tablet whatever it asks for, and
+  each turn changes the grid. The home screen is settled into the new grid, and the one from before
+  the turn is kept (`GridTurns`, in its own preferences, `zenith_grid_turn`): turning back puts
+  everything still standing where the turn left it back where it was, and only what was moved,
+  resized or added in the meantime stays as it is. Opening and closing a Fold works the same way.
 - **Icons** are cut to an iPhone's rounded square, its corners continuous (the **iPhone** shape),
   72% of a cell's width (56 to 78 dp), a little bigger than an iPhone's, and 80% with **Larger
   icons, with no names** (Customise), which take the room their names had. Each app's logo stands
@@ -313,7 +320,13 @@ backdrops, light and dark (`PaletteToneTest`).
 
 The gallery's **From your apps** lists every app on the phone that has widgets, A to Z; an app
 opens out to its widgets in a row, each its picture, its name and the cells it takes on this grid
-(`HostedWidgetPicker`). A tap puts it on the first page with room, at the size it asks for —
+(`HostedWidgetPicker`). It is at the foot of the gallery, under Zenith's own, so near the top, under
+Make your own, the **App widgets** card says how many there are ("34 widgets from 12 of your apps",
+`WidgetApps`), with the icons of the apps that have the most, and a tap on it scrolls down to them.
+Android lists widgets only from the apps Zenith may see: besides every app with a drawer icon,
+Zenith asks to see any app with a widget open to other apps (`APPWIDGET_UPDATE` in `<queries>`). A
+widget an app keeps closed, from an app with no drawer icon, is still hidden; only "all apps"
+visibility would show it, and that needs Play's leave. A tap puts it on the first page with room, at the size it asks for —
 Android 12's own cells where it gives them, otherwise its size in dp turned into cells and whole
 rows (`HostedSizes`). Android asks once whether Zenith may show widgets, and a widget with a set-up
 screen opens it; backing out of either puts nothing on the page. An app's own "add this widget"
@@ -671,7 +684,16 @@ the switch is off.
 - **Coming home**: Liquid (the default, see Arriving above), from the middle (as it was before),
   from below, or in a cascade a column at a time (`FlyIn.start`). Phones that had from the middle
   before there was liquid have liquid now; from the middle chosen since is kept (it is written
-  `centre`, and the old `middle` is read as liquid). **Opening the drawer**: Rise, Grow, or Glass, clearing where it is.
+  `centre`, and the old `middle` is read as liquid). **Make your own** (`MadeArrivals`, the maker in
+  `ui/settings/ArrivalMaker.kt`, `specs/2026-11-29-make-your-own-coming-home-design.md`) opens a
+  maker over Settings, your home screen small at the top playing what you set: what comes in first
+  (the middle, the edges, an edge, shuffled or all at once) and across how long, where each thing
+  comes from and how far, how big, spun and turned over it starts, whether it fades, its bounce,
+  speed and light, or a start from Liquid, Pop, Rise, Rain, Spin, Flip, Zoom or Scatter. Up to 12
+  are kept beside the four, by name; **Use it** plays it on the home screen there and then. A made
+  one is a liquid wave with a shape of its own (`MadeShape`), so it costs what Liquid costs, Lite
+  included. Backups carry them; a Look shared to another phone says Liquid in its place.
+  **Opening the drawer**: Rise, Grow, or Glass, clearing where it is.
   **Pressing**: Bounce, Squish (soft, and it wobbles back), or Ripple, a ring of light from the
   finger that falls only on what was pressed; on the home screen icons are jelly whatever it is set
   to. All of it gives way to plain fades with movement reduced.

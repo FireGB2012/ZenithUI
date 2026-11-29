@@ -162,7 +162,8 @@ object Looks {
 
     /**
      * [look] as it may go to somebody else. Left out: what only works on this phone (other apps'
-     * widgets, shortcuts, photos chosen as icons) and the names you gave apps, which can be personal.
+     * widgets, shortcuts, photos chosen as icons, the widgets and the ways of coming home you made)
+     * and the names you gave apps, which can be personal.
      * Icons chosen from an icon pack stay: they mean the same on any phone with the pack.
      */
     fun forSharing(look: Look): Look {
@@ -171,6 +172,9 @@ object Looks {
             val portable = AppEdits.portable(AppEdits.fromJson(edits)).mapValues { (_, edit) -> edit.copy(label = "") }
             settings.put("appEdits", AppEdits.toJson(portable.filterValues { !it.isEmpty }))
         }
+        // A way of coming home you made stays on this phone, as the widgets you made do: the other
+        // phone comes home on Liquid in its place.
+        if (MadeArrivals.isMade(settings.optString("arrival"))) settings.put("arrival", MadeArrivals.LIQUID)
         val array = runCatching { JSONArray(look.layout) }.getOrDefault(JSONArray())
         val items = (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let(::homeItemFromJson) }
             .mapNotNull { item ->

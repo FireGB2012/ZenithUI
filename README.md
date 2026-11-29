@@ -56,6 +56,13 @@ settings are still kept, for old backups and Looks.)
   need is left under its last row, above Search, as an iPhone leaves it. From 600 dp across, a tablet
   or an unfolded phone, it is Balanced. Compact, Balanced, Roomy and Custom are still there, with the
   numbers they always had.
+- **Tablets and folding phones** — the grid is worked out from the screen, so a tablet gets more
+  cells, not bigger ones: an 11-inch tablet is eight by seven upright and twelve by four on its side,
+  and an unfolded Fold eight by five. Android 16 turns every app on a tablet whatever it asks for, and
+  each turn changes the grid. The home screen is settled into the new grid, and the one from before
+  the turn is kept (`GridTurns`, in its own preferences, `zenith_grid_turn`): turning back puts
+  everything still standing where the turn left it back where it was, and only what was moved,
+  resized or added in the meantime stays as it is. Opening and closing a Fold works the same way.
 - **Icons** are cut to an iPhone's rounded square, its corners continuous (the **iPhone** shape),
   72% of a cell's width (56 to 78 dp), a little bigger than an iPhone's, and 80% with **Larger
   icons, with no names** (Customise), which take the room their names had. Each app's logo stands
@@ -313,7 +320,13 @@ backdrops, light and dark (`PaletteToneTest`).
 
 The gallery's **From your apps** lists every app on the phone that has widgets, A to Z; an app
 opens out to its widgets in a row, each its picture, its name and the cells it takes on this grid
-(`HostedWidgetPicker`). A tap puts it on the first page with room, at the size it asks for —
+(`HostedWidgetPicker`). It is at the foot of the gallery, under Zenith's own, so near the top, under
+Make your own, the **App widgets** card says how many there are ("34 widgets from 12 of your apps",
+`WidgetApps`), with the icons of the apps that have the most, and a tap on it scrolls down to them.
+Android lists widgets only from the apps Zenith may see: besides every app with a drawer icon,
+Zenith asks to see any app with a widget open to other apps (`APPWIDGET_UPDATE` in `<queries>`). A
+widget an app keeps closed, from an app with no drawer icon, is still hidden; only "all apps"
+visibility would show it, and that needs Play's leave. A tap puts it on the first page with room, at the size it asks for —
 Android 12's own cells where it gives them, otherwise its size in dp turned into cells and whole
 rows (`HostedSizes`). Android asks once whether Zenith may show widgets, and a widget with a set-up
 screen opens it; backing out of either puts nothing on the page. An app's own "add this widget"

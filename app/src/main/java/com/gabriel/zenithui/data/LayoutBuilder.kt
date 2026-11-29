@@ -187,8 +187,11 @@ object LayoutBuilder {
      * With [free] false everything goes onto whole rows: an offset folds into the nearest cell, a
      * row between two becomes the nearer one, and widgets become whole rows tall. A layout that
      * already follows the rules comes back unchanged, so it is always safe to run again.
+     *
+     * The ids in [first] are put down before everything else, wherever they are on the page: they
+     * keep their places and the others move round them (see [GridTurns]).
      */
-    fun settle(items: List<HomeItem>, columns: Int, rows: Int, free: Boolean): List<HomeItem> {
+    fun settle(items: List<HomeItem>, columns: Int, rows: Int, free: Boolean, first: Set<String> = emptySet()): List<HomeItem> {
         val unitRows = rows * ROW_UNITS
         val grids = HashMap<Int, PageGrid>()
         fun grid(page: Int) = grids.getOrPut(page) { PageGrid(columns, unitRows) }
@@ -197,7 +200,7 @@ object LayoutBuilder {
         val placed = HashMap<String, HomeItem>()
         val overflow = mutableListOf<HomeItem>()
         val topDown = items.map { fit(it, columns, rows, free) }
-            .sortedWith(compareBy({ it.page }, { it.row }, { it.col }))
+            .sortedWith(compareBy({ it.id !in first }, { it.page }, { it.row }, { it.col }))
         for (item in topDown) {
             val g = grid(item.page)
             val slot = g.nearestSlot(item.col, item.row, item.spanX, item.spanY, step)

@@ -12,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,6 +60,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +73,7 @@ import com.gabriel.zenithui.data.HostedSizes
 import com.gabriel.zenithui.data.HostedWidgetCell
 import com.gabriel.zenithui.data.StackCell
 import com.gabriel.zenithui.data.StackMember
+import com.gabriel.zenithui.data.WidgetApps
 import com.gabriel.zenithui.ui.common.LocalMotionLevel
 import com.gabriel.zenithui.ui.common.Motion
 import com.gabriel.zenithui.ui.common.SectionLabel
@@ -350,16 +354,49 @@ internal suspend fun PointerInputScope.holdToCarry(
 
 // ------------------------------------------------------------------------------- the gallery
 
-/** One app's widgets, for the gallery. */
-private data class ProviderGroup(val packageName: String, val app: String, val providers: List<AppWidgetProviderInfo>)
+/** One app's widgets, for the gallery, with [key] the app's own icon in the drawer when it has one. */
+internal data class ProviderGroup(
+    val packageName: String,
+    val app: String,
+    val providers: List<AppWidgetProviderInfo>,
+    val key: String?,
+)
 
 /**
- * The gallery's "From your apps": every app on the phone that has widgets, A to Z, each opening
- * out to its widgets in a row — each one's picture, its name and the room it takes on this grid.
- * A tap on one puts it on the home screen.
+ * Every app on the phone that has widgets, A to Z, looked for again each time the gallery opens
+ * ([visible]): null until the first look is done. What was found the time before is kept while it
+ * looks again, so nothing on the page changes under you as it does.
  */
 @Composable
-fun HostedWidgetPicker(
+internal fun rememberWidgetApps(visible: Boolean): List<ProviderGroup>? {
+    val context = LocalContext.current
+    val groups by produceState<List<ProviderGroup>?>(initialValue = null, visible) {
+        if (!visible) return@produceState
+        value = withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            runCatching { AppWidgetManager.getInstance(context).installedProviders }.getOrNull().orEmpty()
+                .filter { it.provider.packageName != context.packageName }
+                .groupBy { it.provider.packageName }
+                .map { (pkg, providers) ->
+                    val app = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+                    val key = runCatching { pm.getLaunchIntentForPackage(pkg)?.component }.getOrNull()
+                        ?.let { "${it.packageName}/${it.className}" }
+                    ProviderGroup(pkg, app, providers.sortedBy { runCatching { it.loadLabel(pm) }.getOrDefault("") }, key)
+                }
+                .sortedBy { it.app.lowercase() }
+        }
+    }
+    return groups
+}
+
+/**
+ * The gallery's "From your apps": every app on the phone that has widgets ([groups], null while
+ * they are being looked for), A to Z, each opening out to its widgets in a row — each one's
+ * picture, its name and the room it takes on this grid. A tap on one puts it on the home screen.
+ */
+@Composable
+internal fun HostedWidgetPicker(
+    groups: List<ProviderGroup>?,
     cellDp: Float,
     rowDp: Float,
     /** The page's icons, in dp: a widget is drawn from the icons in its first cell to those in its last. */
@@ -370,21 +407,7 @@ fun HostedWidgetPicker(
     onPick: (AppWidgetProviderInfo) -> Unit,
 ) {
     val palette = LocalPalette.current
-    val context = LocalContext.current
     val reduced = LocalMotionLevel.current.reduced
-    val groups by produceState(initialValue = emptyList<ProviderGroup>()) {
-        value = withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            runCatching { AppWidgetManager.getInstance(context).installedProviders }.getOrNull().orEmpty()
-                .filter { it.provider.packageName != context.packageName }
-                .groupBy { it.provider.packageName }
-                .map { (pkg, providers) ->
-                    val app = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-                    ProviderGroup(pkg, app, providers.sortedBy { runCatching { it.loadLabel(pm) }.getOrDefault("") })
-                }
-                .sortedBy { it.app.lowercase() }
-        }
-    }
     var open by remember { mutableStateOf<String?>(null) }
 
     Column(modifier) {
@@ -396,7 +419,8 @@ fun HostedWidgetPicker(
             lineHeight = 18.sp,
             modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 10.dp),
         )
-        if (groups.isEmpty()) {
+        // Said only once the phone has been looked through, never while it still is.
+        if (groups != null && groups.isEmpty()) {
             Text("No app on this phone offers a widget.", color = palette.onGlassMuted, fontSize = 13.sp, modifier = Modifier.padding(4.dp))
         }
         Column(
@@ -404,7 +428,7 @@ fun HostedWidgetPicker(
                 .clip(corners(24.dp))
                 .background(palette.onGlass.copy(alpha = 0.06f)),
         ) {
-            groups.forEachIndexed { index, group ->
+            groups.orEmpty().forEachIndexed { index, group ->
                 val expanded = open == group.packageName
                 val turn by animateFloatAsState(if (expanded) 180f else 0f, if (reduced) tween(Motion.REDUCED_MS) else Motion.snappy(), label = "providerTurn")
                 Row(
@@ -415,9 +439,7 @@ fun HostedWidgetPicker(
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val key = remember(group.packageName) {
-                        context.packageManager.getLaunchIntentForPackage(group.packageName)?.component?.let { "${it.packageName}/${it.className}" }
-                    }
+                    val key = group.key
                     if (key != null) com.gabriel.zenithui.ui.common.AppIcon(key = key, label = group.app, size = 34.dp)
                     else Spacer(Modifier.size(34.dp))
                     Spacer(Modifier.width(12.dp))
@@ -443,6 +465,85 @@ fun HostedWidgetPicker(
                 }
             }
         }
+    }
+}
+
+/**
+ * The card near the top of the gallery that says other apps' widgets are here too, and takes you
+ * down to them ([onOpen]): a few of those apps' icons on a well, and how many widgets there are
+ * ([WidgetApps]). [groups] is null while the phone is still being looked through.
+ */
+@Composable
+internal fun WidgetAppsDoor(groups: List<ProviderGroup>?, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val palette = LocalPalette.current
+    // Only an app with an icon of its own in the drawer can show one.
+    val faces = remember(groups) {
+        WidgetApps.faces(groups.orEmpty().filter { it.key != null }, { it.providers.size }).map { it.app to it.key.orEmpty() }
+    }
+    val line = WidgetApps.line(groups?.size, groups?.sumOf { it.providers.size } ?: 0)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .pressBounce(0.97f)
+            .clip(corners(26.dp))
+            .background(palette.onGlass.copy(alpha = 0.06f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onOpen,
+            )
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(84.dp)
+                .wallpaperWell(corners(16.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (faces.isEmpty()) {
+                // Before the apps are found: a widget's pane, as the card for making one has.
+                Box(
+                    Modifier
+                        .size(56.dp)
+                        .glass(corners(17.dp), interactive = false),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Widgets, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                }
+            } else {
+                // A few of them two by two, as a folder shows what is in it.
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.appearIn(fromScale = 0.9f, gentle = true)) {
+                    faces.chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            pair.forEach { (app, key) ->
+                                com.gabriel.zenithui.ui.common.AppIcon(key = key, label = app, size = 28.dp)
+                            }
+                            if (pair.size == 1) Spacer(Modifier.size(28.dp))
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("App widgets", color = palette.onGlass, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                line,
+                color = palette.onGlassMuted,
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
+                modifier = Modifier.padding(top = 2.dp, end = 4.dp),
+            )
+        }
+        // Down to them, further down this page.
+        Icon(
+            Icons.Rounded.ExpandMore,
+            contentDescription = null,
+            tint = palette.onGlassMuted,
+            modifier = Modifier.padding(start = 4.dp, end = 6.dp),
+        )
     }
 }
 

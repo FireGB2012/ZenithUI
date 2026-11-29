@@ -34,6 +34,7 @@ import com.gabriel.zenithui.data.UNDO_MS
 import com.gabriel.zenithui.data.Undoable
 import com.gabriel.zenithui.data.FolderCell
 import com.gabriel.zenithui.data.GridDensity
+import com.gabriel.zenithui.data.GridTurns
 import com.gabriel.zenithui.data.HomeItem
 import com.gabriel.zenithui.data.withId
 import com.gabriel.zenithui.data.IconLoader
@@ -1612,7 +1613,20 @@ class ZenithViewModel(application: Application) : AndroidViewModel(application) 
         val current = settings.value
         val (columns, rows) = GridDensity.resolve(current.gridDensity, current.gridColumns, current.gridRows, widthDp, heightDp)
         if (columns == current.columns && rows == current.rows) return
-        updateSettings { it.copy(columns = columns, rows = rows) }
+        // Settled into the new grid, and turning back puts everything left alone where it was: a
+        // tablet turned, or a folding phone opened, is not reshuffled each time (see GridTurns).
+        val context = getApplication<Application>()
+        val (items, turn) = GridTurns.turn(
+            last = GridTurns.last(context),
+            current = layout.value,
+            fromColumns = current.columns,
+            fromRows = current.rows,
+            columns = columns,
+            rows = rows,
+            free = current.freeform && plus.value.active,
+        )
+        store.restore(current.copy(columns = columns, rows = rows), items)
+        GridTurns.keep(context, turn)
     }
 
     fun setNote(text: String) = store.update { it.copy(note = text) }

@@ -197,6 +197,11 @@ fun Modifier.glass(
     var origin by remember { mutableStateOf(Offset.Zero) }
     // Where the pane was laid out, kept to work out where it is drawn while something moves it.
     val placed = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    // Whether the pane has had a place on the screen yet: one first laid out while its place is
+    // held takes the one it has, rather than none.
+    val located = remember { booleanArrayOf(false) }
+    // Something moving every pane here as one, for which the glass keeps the place it rests in.
+    val place = LocalGlassPlace.current
     val scope = rememberCoroutineScope()
     val ownLight = if (interactive && light == null) remember { PressLight(scope) } else null
     val press = light ?: ownLight
@@ -205,8 +210,13 @@ fun Modifier.glass(
     return this
         .then(if (moved != null && motion != null) Modifier.pressMotion(moved, motion, pressEnabled) else Modifier)
         .onGloballyPositioned {
-            origin = it.positionInWindow()
             placed[0] = it
+            when {
+                place == null -> origin = it.positionInWindow()
+                // Held, the pane keeps the wallpaper it was showing, so nothing in it is drawn again.
+                !place.held || !located[0] -> origin = place.rest(it.positionInWindow())
+            }
+            located[0] = true
         }
         .then(
             if (ownLight != null) {
@@ -283,7 +293,11 @@ fun Modifier.glass(
                     outline = outline,
                     lens = lens,
                     softened = backdrop,
-                    origin = if (moved != null || follows != null) drawnOrigin(placed[0], moved, follows) ?: laidOut else laidOut,
+                    origin = if (moved != null || follows != null) {
+                        drawnOrigin(placed[0], moved, follows)?.let { place?.rest(it) ?: it } ?: laidOut
+                    } else {
+                        laidOut
+                    },
                     screen = screen,
                     wallpaperOffset = wallpaperOffset.value,
                     look = lit,
@@ -651,6 +665,59 @@ fun GlassMovedBy(moves: () -> Unit, content: @Composable () -> Unit) {
     val both = remember(outer, moves) { if (outer == null) moves else ({ outer(); moves() }) }
     CompositionLocalProvider(LocalGlassTracking provides both, content = content)
 }
+
+/**
+ * Where the panes here take the wallpaper they show, while what they stand on moves as one: the
+ * home screen sinking back behind the drawer, the drawer sliding in, a page turning. A pane's glass
+ * is the wallpaper behind where it is, so a pane that moves is drawn again on every frame it moves,
+ * and so is everything drawn with it. Here a pane keeps the wallpaper of one place instead: while
+ * [held], the place it last had; otherwise the place [rest] says it is on its way to. Nothing in its
+ * glass changes while it moves, so a layer that has drawn all of it once can keep that picture and
+ * only move it, which costs the swipe next to nothing.
+ */
+@Stable
+interface GlassPlace {
+    /** True while every pane here keeps the place it last had. Best a state that changes rarely. */
+    val held: Boolean
+
+    /** Where a pane that is laid out [at] this place on the screen will be once what moves it is still. */
+    fun rest(at: Offset): Offset = at
+}
+
+/** What moves the panes here as one, if anything does: see [GlassPlace]. */
+val LocalGlassPlace = staticCompositionLocalOf<GlassPlace?> { null }
+
+/**
+ * Panes on something that moves as one and comes to rest in a place of its own: the drawer sliding
+ * up, a page turning. While [moving], a pane takes the wallpaper of where it will be once that is
+ * back in its place, however it is moved, grown or turned on the way, so a frame of the move
+ * changes nothing in its glass. Still, it takes the place it has. Inside another [GlassPlace]
+ * ([outer]), it keeps that one's hold.
+ *
+ * [moves] is told where the moving thing is, by an onPlaced after whatever moves it; [rests] where
+ * it stands when still, by an onPlaced before anything moves it.
+ */
+@Stable
+class GlassAtRest(private val moving: () -> Boolean, private val outer: GlassPlace? = null) : GlassPlace {
+    var moves: LayoutCoordinates? = null
+    var rests: LayoutCoordinates? = null
+
+    override val held: Boolean get() = outer?.held == true
+
+    override fun rest(at: Offset): Offset {
+        if (!moving()) return outer?.rest(at) ?: at
+        val inside = moves?.takeIf { it.isAttached } ?: return at
+        val still = rests?.takeIf { it.isAttached } ?: return at
+        return wholePixels(still.positionInWindow() + inside.windowToLocal(at)) ?: at
+    }
+}
+
+/**
+ * [at] to the nearest whole pixel, so a place worked out afresh on every frame of a move is the
+ * same place on each, not a hair apart; null for no place at all (a page seen edge on).
+ */
+internal fun wholePixels(at: Offset): Offset? =
+    if (at.x.isFinite() && at.y.isFinite()) Offset(at.x.roundToInt().toFloat(), at.y.roundToInt().toFloat()) else null
 
 /**
  * The veil of glass on the wallpaper, in Light and in Dark alike: a grey with no colour in it, and

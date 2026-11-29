@@ -6,6 +6,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +47,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -56,6 +59,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -74,10 +78,13 @@ import com.gabriel.zenithui.data.ZenithSettings
 import com.gabriel.zenithui.ui.common.AppIcon
 import com.gabriel.zenithui.ui.home.DockSlab
 import com.gabriel.zenithui.ui.home.HomeItemContent
+import com.gabriel.zenithui.ui.home.LiquidSpot
+import com.gabriel.zenithui.ui.home.LiquidWave
 import com.gabriel.zenithui.ui.home.OnWallpaper
 import com.gabriel.zenithui.ui.home.STANDARD_ICON_SIZE
 import com.gabriel.zenithui.ui.home.SearchPill
 import com.gabriel.zenithui.ui.home.SlotArrangement
+import com.gabriel.zenithui.ui.home.arriveOn
 import com.gabriel.zenithui.ui.theme.LocalPalette
 import com.gabriel.zenithui.ui.theme.LocalParallax
 import com.gabriel.zenithui.ui.theme.LocalTheme
@@ -96,6 +103,17 @@ private const val PHONE_FLOAT_DP = 5f
 private class PhoneSpot {
     var coordinates: LayoutCoordinates? = null
 }
+
+/**
+ * A way of coming home played on the mini phone, as the coming home maker plays it: the wave
+ * everything on it rises on ([wave], in the full-size phone's pixels) and the clock it runs on, at
+ * rest past the wave's end. Both are read while drawing only, so it playing composes nothing.
+ */
+class PreviewArrival(val wave: () -> LiquidWave?, val clock: () -> Float)
+
+/** How wide the light of a wave is on the mini phone, in the real screen's dp, and how bright on it at the most. */
+private const val ARRIVAL_BAND_DP = 34f
+private const val ARRIVAL_LIGHT = 0.42f
 
 /**
  * Your actual home screen, shrunk to fit: the same widgets, your own apps and icons, laid out by the
@@ -129,6 +147,11 @@ fun PhonePreview(
      * on every frame it asks for by reading state as it draws.
      */
     movingWallpaper: (DrawScope.() -> Unit)? = null,
+    /** A way of coming home to play on it, its light running over it as a soft band. */
+    arrival: PreviewArrival? = null,
+    /** What a tap on it does, said as [tapLabel]; with none it takes no touch at all. */
+    onTap: (() -> Unit)? = null,
+    tapLabel: String? = null,
 ) {
     val palette = LocalPalette.current
     val edge = palette.onGlass.copy(alpha = 0.16f)
@@ -216,6 +239,7 @@ fun PhonePreview(
                         val radius = (corner.toPx() - stroke / 2f).coerceAtLeast(0f)
                         onDrawWithContent {
                             drawContent()
+                            if (arrival != null) drawArrivalLight(arrival, scale)
                             val s = sweep()
                             if (s > 0f && s < 1f) {
                                 val left = (-0.5f + 2f * s) * size.width - band / 2f
@@ -256,10 +280,26 @@ fun PhonePreview(
                         // Over the last stretch of the zoom the preview's own background dissolves,
                         // so your real wallpaper is already there when the home screen takes over.
                         backgroundAlpha = { ((1f - zoom()) / 0.4f).coerceIn(0f, 1f) },
+                        arrival = arrival,
                     )
                 }
-                // It is a picture of your phone, not a second phone: nothing inside takes a touch.
-                Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { } })
+                // It is a picture of your phone, not a second phone: nothing inside takes a touch,
+                // though the picture itself can.
+                if (onTap != null) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClickLabel = tapLabel,
+                                onClick = onTap,
+                            )
+                    )
+                } else {
+                    Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { } })
+                }
             }
         }
     }
@@ -275,7 +315,10 @@ private fun MiniHome(
     movingWallpaper: (DrawScope.() -> Unit)?,
     shown: Int,
     backgroundAlpha: () -> Float,
+    arrival: PreviewArrival? = null,
 ) {
+    // The whole phone, for each thing on it to find its middle on as the wave meets it.
+    val phone = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // Where there is no wallpaper picture, Dark's neutral page, in Light as in Dark: it stands in for
@@ -296,6 +339,7 @@ private fun MiniHome(
         Box(
             Modifier
                 .fillMaxSize()
+                .then(if (arrival != null) Modifier.onPlaced { phone[0] = it } else Modifier)
                 .drawBehind { drawRect(backdrop, alpha = backgroundAlpha()) }
         ) {
             if (movingWallpaper != null) {
@@ -347,15 +391,19 @@ private fun MiniHome(
                                 // Adding or removing a widget moves the others; they glide rather than jump.
                                 val x by animateDpAsState(originX + cellWidth * item.col, spring(dampingRatio = 0.9f, stiffness = 320f), label = "x")
                                 val y by animateDpAsState(originY + cellHeight * item.row, spring(dampingRatio = 0.9f, stiffness = 320f), label = "y")
+                                val spot = remember { LiquidSpot() }
+                                val middle = remember { arrayOf(Offset.Unspecified) }
                                 Box(
                                     Modifier
                                         .offset(x, y)
                                         .size(cellWidth * item.spanX, cellHeight * item.spanY)
+                                        .then(if (arrival != null) Modifier.onPlaced { middle[0] = middleOn(phone[0], it) } else Modifier)
                                         .graphicsLayer {
                                             alpha = appear.coerceIn(0f, 1f)
                                             val s = 0.82f + 0.18f * appear
                                             scaleX = s
                                             scaleY = s
+                                            if (arrival != null) arriving(arrival, spot) { middle[0] }
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -378,7 +426,10 @@ private fun MiniHome(
                 // Search, the pill in the middle of its band, as on the home screen. A picture of it
                 // only: its semantics are cleared at the head of its chain, so TalkBack is not
                 // offered a button that does nothing, or the word on it.
-                Box(Modifier.fillMaxWidth().height(HomeGeometry.SEARCH_BAND_DP.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.fillMaxWidth().height(HomeGeometry.SEARCH_BAND_DP.dp).miniArriving(arrival, phone),
+                    contentAlignment = Alignment.Center,
+                ) {
                     SearchPill(onOpen = {}, dots = { 0f }, pageCount = 1, position = { 0f }, modifier = Modifier.clearAndSetSemantics {})
                 }
 
@@ -393,7 +444,7 @@ private fun MiniHome(
                             // Its apps come after the page's while the home screen is put together.
                             shownFrom = items.size,
                             shown = shown,
-                            modifier = Modifier.padding(bottom = navBottom + 10.dp),
+                            modifier = Modifier.padding(bottom = navBottom + 10.dp).miniArriving(arrival, phone),
                         )
                     }
                 } else {
@@ -463,6 +514,62 @@ private fun MiniDock(
             }
         }
     }
+}
+
+/** Where the middle of what [node] lays out is on the full-size [phone], in its pixels. */
+private fun middleOn(phone: LayoutCoordinates?, node: LayoutCoordinates): Offset =
+    if (phone == null || !phone.isAttached || !node.isAttached) Offset.Unspecified
+    else phone.localPositionOf(node, Offset(node.size.width / 2f, node.size.height / 2f))
+
+/** Something on the mini phone that met [arrival]'s wave as [spot], on its way to its place. */
+private fun GraphicsLayerScope.arriving(arrival: PreviewArrival, spot: LiquidSpot, middle: () -> Offset) {
+    val wave = arrival.wave() ?: return
+    val clock = arrival.clock()
+    if (clock >= wave.totalMs) return
+    spot.meet(wave, middle)
+    arriveOn(wave, spot, spot.out(clock))
+}
+
+/** Something on the mini phone that is not on its page, the dock and Search, arriving as one, as on the home screen. */
+@Composable
+private fun Modifier.miniArriving(arrival: PreviewArrival?, phone: Array<LayoutCoordinates?>): Modifier {
+    if (arrival == null) return this
+    val spot = remember { LiquidSpot() }
+    val middle = remember { arrayOf(Offset.Unspecified) }
+    return this
+        .onPlaced { middle[0] = middleOn(phone[0], it) }
+        .graphicsLayer { arriving(arrival, spot) { middle[0] } }
+}
+
+/**
+ * The light of [arrival]'s wave on the mini phone drawn [scale] times its real size: the glass in a
+ * picture this small is frosted and cannot catch the ring itself, so it runs over it all as a band.
+ */
+private fun DrawScope.drawArrivalLight(arrival: PreviewArrival, scale: Float) {
+    val wave = arrival.wave() ?: return
+    val light = wave.light
+    val clock = arrival.clock()
+    if (light.peak <= 0f || light.durationMs <= 0f || clock >= light.durationMs) return
+    val strength = light.strengthAt(clock / light.durationMs) * ARRIVAL_LIGHT
+    if (strength <= 0.005f) return
+    val band = ARRIVAL_BAND_DP * density * scale
+    val radius = wave.front(clock) * scale
+    val outer = radius + band
+    val centre = wave.centre * scale
+    val inner = ((radius - band) / outer).coerceIn(0f, 1f)
+    val middle = (radius / outer).coerceIn(inner, 1f)
+    drawCircle(
+        Brush.radialGradient(
+            0f to Color.Transparent,
+            inner to Color.Transparent,
+            middle to Color.White.copy(alpha = strength.coerceIn(0f, 1f)),
+            1f to Color.Transparent,
+            center = centre,
+            radius = outer,
+        ),
+        radius = outer,
+        center = centre,
+    )
 }
 
 /** Items are rebuilt with fresh ids whenever a choice changes; this is what they really are. */

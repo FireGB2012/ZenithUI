@@ -86,7 +86,7 @@ object SettingsCatalog {
         SettingsEntry("closeAnimation", SettingsPage.Motion, "Closing apps", "close shrink into icon plain window"),
         SettingsEntry("appPictures", SettingsPage.Motion, "App pictures", "screenshot accessibility helper picture real open close", helper = Helper.Pictures),
         SettingsEntry("pageEffect", SettingsPage.Motion, "Page swipe", "depth slide cube stack carousel wheel flip fold transition effect turn"),
-        SettingsEntry("arrival", SettingsPage.Motion, "Coming home", "arrive fly in unlock cascade below middle liquid wave ripple splash"),
+        SettingsEntry("arrival", SettingsPage.Motion, "Coming home", "arrive fly in unlock cascade below middle liquid wave ripple splash custom own make maker animation"),
         SettingsEntry("drawerArrival", SettingsPage.Motion, "Opening the drawer", "app drawer rise grow glass swipe up"),
         SettingsEntry("press", SettingsPage.Motion, "Pressing", "press tap touch bounce squish ripple feedback"),
         SettingsEntry("haptics", SettingsPage.Motion, "Haptics", "vibrate vibration tick feedback buzz"),

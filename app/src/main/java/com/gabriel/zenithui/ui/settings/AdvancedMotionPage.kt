@@ -99,7 +99,7 @@ internal fun AdvancedMotionOptions(settings: ZenithSettings, actions: SettingsAc
     fun set(next: AnimationTuning) = actions.change { it.copy(animation = next) }
 
     Box(Modifier.fillMaxWidth().riseIn(0), contentAlignment = Alignment.Center) {
-        MotionPreview(tuning, closingPlain = settings.closeAnimation == CloseRules.PLAIN, liquid = settings.arrival == LiquidArrival.STYLE)
+        MotionPreview(tuning, closingPlain = settings.closeAnimation == CloseRules.PLAIN, liquid = com.gabriel.zenithui.data.MadeArrivals.builtIn(settings.arrival) == LiquidArrival.STYLE)
     }
     if (settings.motion == "reduced") {
         Note("Animations are set to Reduced, so apps open and close plainly whatever is chosen here. Set them to Full to see it.")

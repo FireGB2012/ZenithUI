@@ -1583,6 +1583,18 @@ class ZenithViewModel(application: Application) : AndroidViewModel(application) 
         return (of(layout.value + undoHolds()) + inLooks).toSet()
     }
 
+    // ---------------------------------------------------------------- ways of coming home you make
+
+    /** Keeps [design] under your own in Coming home, new or changed, without putting it in use. */
+    fun keepMadeArrival(design: com.gabriel.zenithui.data.MadeArrival) =
+        store.update { it.copy(madeArrivals = com.gabriel.zenithui.data.MadeArrivals.saved(it.madeArrivals, design)) }
+
+    /** Keeps [design] and makes it what Coming home is. */
+    fun useMadeArrival(design: com.gabriel.zenithui.data.MadeArrival) = store.update { com.gabriel.zenithui.data.MadeArrivals.used(it, design) }
+
+    /** Deletes the one of yours with the id [id]; coming home on it, Zenith comes home on Liquid again. */
+    fun deleteMadeArrival(id: String) = store.update { com.gabriel.zenithui.data.MadeArrivals.deleted(it, id) }
+
     // ---------------------------------------------------------------- settings
 
     fun updateSettings(transform: (ZenithSettings) -> ZenithSettings) {

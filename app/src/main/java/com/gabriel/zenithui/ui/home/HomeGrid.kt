@@ -408,13 +408,7 @@ internal fun Modifier.arriving(
             if (liquid != null) {
                 if (at < liquid.totalMs) {
                     spot.meet(liquid) { middle[0] }
-                    val out = spot.out(at) * depth()
-                    translationX = spot.startX * out
-                    translationY = spot.startY * out
-                    val grown = liquid.scaleAt(out)
-                    scaleX = grown
-                    scaleY = grown
-                    alpha = LiquidArrival.alphaAt(out)
+                    arriveOn(liquid, spot, spot.out(at) * depth())
                 }
             } else if (at < FlyIn.TOTAL_MS) {
                 val out = (1f - FlyIn.progress(at, FlyIn.delayMs(distance))) * depth()
@@ -965,18 +959,12 @@ fun HomePage(
                         if (wave != null) {
                             // Like liquid: as the wave reaches its middle it rises into its place,
                             // from a little small, faint and nearer where the wave started, and a
-                            // hair past it.
+                            // hair past it; or as the way of coming home you made has it.
                             if (clock < wave.totalMs) {
                                 liquid.meet(wave) {
                                     Offset(cellRoot.x + (ringFrame.left + ringFrame.right) / 2f, cellRoot.y + (ringFrame.top + ringFrame.bottom) / 2f)
                                 }
-                                val out = liquid.out(clock) * arrivalDepth()
-                                translationX += liquid.startX * out
-                                translationY += liquid.startY * out
-                                val grown = wave.scaleAt(out)
-                                scaleX *= grown
-                                scaleY *= grown
-                                alpha *= LiquidArrival.alphaAt(out)
+                                arriveOn(wave, liquid, liquid.out(clock) * arrivalDepth())
                             }
                         } else if (clock < FlyIn.TOTAL_MS) {
                             // Out from the middle and a little small, then in to its place and a

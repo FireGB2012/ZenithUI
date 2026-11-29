@@ -109,6 +109,21 @@ object PageEffects {
     fun parallax(style: String): Boolean = transform(style, 0f).parallax
 
     /**
+     * Whether the icons on a page drift apart as it goes: as [style] has it, but never in Lite. A
+     * page whose icons stay in their places is the same picture all the way through a swipe, so it
+     * is drawn once and only that picture is moved ([held]).
+     */
+    fun drifts(style: String, lite: Boolean): Boolean = parallax(style) && !lite
+
+    /**
+     * Whether a page [offset] pages from the middle is held as one picture: in Lite, while the pages
+     * are [turning] and it is on the screen. It is drawn once as it sets off and then only moved,
+     * faded and turned (HeldPicture), its glass showing the wallpaper of where it will rest
+     * (GlassAtRest), instead of every pane of glass on it being drawn again on every frame.
+     */
+    fun held(lite: Boolean, turning: Boolean, offset: Float): Boolean = lite && turning && abs(offset) < 1f
+
+    /**
      * How much of the active pill dot [index] has while the pager is at [position] (a page number,
      * with a fraction while turning): 1 for the page in view, shared between two dots in between.
      */

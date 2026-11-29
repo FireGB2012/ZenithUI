@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -60,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +71,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -110,7 +113,10 @@ import com.gabriel.zenithui.ui.common.popOut
 import com.gabriel.zenithui.ui.common.pressBounce
 import com.gabriel.zenithui.ui.common.rollOver
 import com.gabriel.zenithui.ui.common.staggerDelay
+import com.gabriel.zenithui.ui.theme.GlassAtRest
 import com.gabriel.zenithui.ui.theme.GlassMaterial
+import com.gabriel.zenithui.ui.theme.LocalGlassPlace
+import com.gabriel.zenithui.ui.theme.LocalLite
 import com.gabriel.zenithui.ui.theme.LocalPalette
 import com.gabriel.zenithui.ui.theme.ZenithShapes
 import com.gabriel.zenithui.ui.theme.glass
@@ -135,6 +141,12 @@ fun AppDrawer(
      * is placed and drawn, never while it is composed, so a frame of the swipe composes nothing.
      */
     progress: () -> Float,
+    /**
+     * Whether it is moving now, under a finger or on its spring, read only while it is placed and
+     * drawn: in Lite it is drawn once as it sets off and moved as that picture until it is still
+     * ([DrawerSlide]).
+     */
+    moving: () -> Boolean = { false },
     onDrag: (Float) -> Unit,
     onDragStopped: (Float) -> Unit,
     onOpen: (String) -> Unit,
@@ -159,6 +171,13 @@ fun AppDrawer(
     val palette = LocalPalette.current
     val context = LocalContext.current
     val reduced = LocalMotionLevel.current.reduced
+    // In Lite the apps come in with the drawer, already in their places, and it moves as one piece.
+    val lite = LocalLite.current
+    val oneByOne = DrawerRise.oneByOne(lite)
+    // Where the drawer will rest, for its glass to show the wallpaper there while it moves, in Lite.
+    val outerPlace = LocalGlassPlace.current
+    val movingNow by rememberUpdatedState(moving)
+    val where = remember(outerPlace) { GlassAtRest({ movingNow() }, outerPlace) }
     var query by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     /** The search bar has the keyboard: its lens lights up while it does. */
@@ -220,7 +239,7 @@ fun AppDrawer(
     val screenRows = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp / DRAWER_ROW.value).toInt() + 2
     val riseTotal = maxOf(DrawerRise.totalMs(columns * screenRows, columns), staggerDelay(Int.MAX_VALUE) + DrawerRise.SETTLE_MS)
     var everOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(closed) {
+    LaunchedEffect(closed, oneByOne) {
         if (closed) {
             // Back at the start, ready for the next opening, while nobody can see it.
             riseClock.floatValue = 0f
@@ -235,6 +254,11 @@ fun AppDrawer(
             return@LaunchedEffect
         }
         everOpen = true
+        // Nothing rises on its own: every app is in its place as the drawer comes in.
+        if (!oneByOne) {
+            riseClock.floatValue = RISEN
+            return@LaunchedEffect
+        }
         val start = withFrameMillis { it }
         while (true) {
             val elapsed = (withFrameMillis { it } - start).toFloat()
@@ -282,6 +306,8 @@ fun AppDrawer(
     Box(
         Modifier
             .fillMaxSize()
+            // Where it stands when still, for its glass to find where it will rest (GlassAtRest).
+            .onPlaced { where.rests = it }
             // Moved while placing rather than on a graphics layer: glass inside the drawer lines
             // its wallpaper up with where it really is, and a layer move would not tell it.
             .layout { measurable, constraints ->
@@ -296,26 +322,27 @@ fun AppDrawer(
                     }
                 }
             }
-            .then(
-                if (!inPlace) {
-                    Modifier
-                } else {
-                    Modifier.graphicsLayer {
-                        val shown = progress().coerceIn(0f, 1f)
-                        alpha = shown
-                        if (settings.drawerArrival == "grow") {
-                            // Up out of the foot of the screen, where the swipe begins.
-                            val grown = 0.86f + 0.14f * shown
-                            scaleX = grown
-                            scaleY = grown
-                            transformOrigin = TransformOrigin(0.5f, 1f)
-                        } else {
-                            // A pane clearing where it is, lifting a little as it does.
-                            translationY = 24.dp.toPx() * (1f - shown)
-                        }
+            // Its own layer: in Lite, while it moves, drawn once and moved as that picture
+            // (DrawerSlide), and coming in where it is, grown or lifted as it clears.
+            .graphicsLayer {
+                compositingStrategy = HeldPicture.strategy(DrawerSlide.held(lite, moving()), CompositingStrategy.Auto)
+                if (inPlace) {
+                    val shown = progress().coerceIn(0f, 1f)
+                    alpha = shown
+                    if (settings.drawerArrival == "grow") {
+                        // Up out of the foot of the screen, where the swipe begins.
+                        val grown = 0.86f + 0.14f * shown
+                        scaleX = grown
+                        scaleY = grown
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                    } else {
+                        // A pane clearing where it is, lifting a little as it does.
+                        translationY = 24.dp.toPx() * (1f - shown)
                     }
                 }
-            )
+            }
+            // Where it is now, however it has been moved, for the same.
+            .onPlaced { where.moves = it }
             .draggable(
                 orientation = if (horizontal) Orientation.Horizontal else Orientation.Vertical,
                 state = rememberDraggableState { delta -> onDrag(delta) },
@@ -332,6 +359,8 @@ fun AppDrawer(
             // A tap anywhere that is not an app puts the keyboard away, as it does on iOS.
             .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } },
     ) {
+        // In Lite its glass shows the wallpaper of where it will rest, so it is one picture all the way in.
+        CompositionLocalProvider(LocalGlassPlace provides if (lite) where else outerPlace) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -474,7 +503,7 @@ fun AppDrawer(
                                 modifier = Modifier
                                     .animateItem()
                                     .then(
-                                        if (index < rowsOnShow * 2) {
+                                        if (index < rowsOnShow * 2 && oneByOne) {
                                             Modifier.riseIn(riseClock, staggerDelay(index), reduced)
                                         } else {
                                             Modifier
@@ -501,7 +530,7 @@ fun AppDrawer(
                         Box(
                             Modifier
                                 .animateItem()
-                                .then(if (stagger) Modifier.riseIn(riseClock, DrawerRise.turn(index, columns), reduced) else Modifier)
+                                .then(if (stagger && oneByOne) Modifier.riseIn(riseClock, DrawerRise.turn(index, columns), reduced) else Modifier)
                                 .onPlaced { coords ->
                                     itemTop = coords.positionInParent().y
                                     itemHeight = coords.size.height.toFloat().coerceAtLeast(1f)
@@ -691,6 +720,7 @@ fun AppDrawer(
                     }
                 }
             }
+        }
         }
     }
 }

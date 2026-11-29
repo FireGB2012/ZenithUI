@@ -203,4 +203,25 @@ class PageEffectTest {
         assertFalse(PageEffects.parallax("slide"))
         assertFalse(PageEffects.parallax("cube"))
     }
+
+    @Test
+    fun `in Lite nothing drifts on a page as it turns, so the page is one picture all the way`() {
+        for (style in PageEffects.styles + "something unknown") {
+            assertFalse(style, PageEffects.drifts(style, lite = true))
+            assertEquals(style, PageEffects.parallax(style), PageEffects.drifts(style, lite = false))
+        }
+    }
+
+    @Test
+    fun `in Lite a page on the screen is held as one picture while the pages move, and only then`() {
+        for (offset in listOf(-0.99f, -0.5f, 0f, 0.3f, 0.99f)) {
+            assertTrue("at $offset", PageEffects.held(lite = true, turning = true, offset = offset))
+            assertFalse("at $offset", PageEffects.held(lite = true, turning = false, offset = offset))
+            assertFalse("at $offset", PageEffects.held(lite = false, turning = true, offset = offset))
+        }
+        // Off the screen, waiting beside it, it is drawn into no picture at all.
+        for (offset in listOf(-3f, -1f, 1f, 2f)) {
+            assertFalse("at $offset", PageEffects.held(lite = true, turning = true, offset = offset))
+        }
+    }
 }

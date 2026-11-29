@@ -88,6 +88,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
@@ -603,6 +604,15 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
     val homeTilt = remember(liveTilt) { com.gabriel.zenithui.ui.theme.HeldTilt(liveTilt, drawerCovers) }
     val homeParallax = remember(liveParallax) { com.gabriel.zenithui.ui.theme.HeldTilt(liveParallax, drawerCovers) }
     val drawerTilt = remember(liveTilt) { com.gabriel.zenithui.ui.theme.HeldTilt(liveTilt, drawerMoving) }
+    // Behind the drawer and the library the home screen only sinks back and fades, so it is drawn once
+    // into a picture of its own (HeldPicture) and that picture is what sinks and fades, instead of every
+    // pane of glass, icon and name on it being drawn again on every frame of the swipe. Its glass
+    // keeps the wallpaper it was showing meanwhile, so nothing in that picture changes.
+    val homeGlassPlace = remember {
+        object : com.gabriel.zenithui.ui.theme.GlassPlace {
+            override val held: Boolean get() = drawerCovers.value
+        }
+    }
 
     fun showSheet(next: HomeSheet) {
         sheet = next
@@ -3147,22 +3157,29 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             // it fades in over it (see DrawerFrost), and that copy is drawn from this same layer. In a
             // theme that blurs nothing it goes out as its veil comes in, so the drawer stands over the
             // wallpaper rather than over the icons it has just covered.
+            // Behind the drawer it is also held as one picture (HeldPicture): drawn once as the drawer
+            // comes over it, then only faded and sunk with the layers round it.
             Box(
                 Modifier
                     .fillMaxSize()
                     .then(
                         when {
                             canFrost -> Modifier
-                                .graphicsLayer { alpha = DrawerFrost.sharpAlpha(frost.value) }
+                                .graphicsLayer {
+                                    alpha = DrawerFrost.sharpAlpha(frost.value)
+                                    compositingStrategy = HeldPicture.strategy(drawerShown, androidx.compose.ui.graphics.CompositingStrategy.Auto)
+                                }
                                 .drawWithContent {
                                     homeLayer.record { this@drawWithContent.drawContent() }
                                     drawLayer(homeLayer)
                                 }
                             blurBehind <= 0.dp -> Modifier.graphicsLayer {
                                 alpha = DrawerFrost.sharpAlpha(frost.value)
-                                compositingStrategy = fade
+                                compositingStrategy = HeldPicture.strategy(drawerShown, fade)
                             }
-                            else -> Modifier
+                            else -> Modifier.graphicsLayer {
+                                compositingStrategy = HeldPicture.strategy(drawerShown, androidx.compose.ui.graphics.CompositingStrategy.Auto)
+                            }
                         }
                     )
             ) {
@@ -3178,6 +3195,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                 LocalGlassRing provides glassRing,
                 com.gabriel.zenithui.ui.theme.LocalTilt provides homeTilt,
                 com.gabriel.zenithui.ui.theme.LocalParallax provides homeParallax,
+                com.gabriel.zenithui.ui.theme.LocalGlassPlace provides homeGlassPlace,
             ) {
             HomeLayout(
                 // The page and the gestures made on it. Nothing is written above it any more; while
@@ -3254,12 +3272,15 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                                     )
                                 },
                         ) {
+                            // Where the pages stand, for a page's glass to find where it will rest.
+                            val pagerSpot = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
                             HorizontalPager(
                                 state = pagerState,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .nestedScroll(libraryPull)
                                     .onGloballyPositioned { coords ->
+                                        pagerSpot[0] = coords
                                         val topLeft = coords.positionInRoot()
                                         pagerBounds = androidx.compose.ui.geometry.Rect(
                                             offset = topLeft,
@@ -3286,10 +3307,19 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                                 // With movement reduced a page simply slides.
                                 val effect = if (motion.reduced) "slide" else settings.pageEffect
                                 val pageItems = remember(layout, page) { layout.filter { it.page == page } }
+                                // In Lite a page is one picture while the pages turn, and its glass
+                                // shows the wallpaper of where it will rest (PageEffects.held).
+                                val outerPlace = com.gabriel.zenithui.ui.theme.LocalGlassPlace.current
+                                val pageGlass = remember(pagerState, outerPlace) {
+                                    com.gabriel.zenithui.ui.theme.GlassAtRest({ pagerState.isScrollInProgress }, outerPlace)
+                                }
                                 // The page coming in is drawn over the one being left, going back as
                                 // well as going on: the pager alone draws them left to right. Set out
                                 // here, so the page itself is not composed again as the swipe ends.
                                 Box(Modifier.fillMaxSize().zIndex(PageEffects.over(leaving))) {
+                                androidx.compose.runtime.CompositionLocalProvider(
+                                    com.gabriel.zenithui.ui.theme.LocalGlassPlace provides if (lite) pageGlass else outerPlace,
+                                ) {
                                 HomePage(
                                     page = page,
                                     // The page that is in view at rest: the one things are dropped on.
@@ -3333,7 +3363,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                                     dropPlan = dropPlan,
                                     freePlacement = settings.freeform && plus.active,
                                     animateEntrance = entrance,
-                                    pageOffset = if (PageEffects.parallax(effect)) offsetNow else NO_PAGE_OFFSET,
+                                    pageOffset = if (PageEffects.drifts(effect, lite)) offsetNow else NO_PAGE_OFFSET,
                                     arrivalClock = { arrivalClock.value },
                                     arrivalDepth = { arrivalDepth.floatValue },
                                     arrivalWave = { arrivalWave.value },
@@ -3344,9 +3374,13 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                                         .graphicsLayer {
                                             // Which page the swipe started on is read here too, so
                                             // the layer changes with it and the page is not composed.
-                                            val turn = PageEffects.transform(effect, offsetNow(), page == pagerState.settledPage)
+                                            val offset = offsetNow()
+                                            val turn = PageEffects.transform(effect, offset, page == pagerState.settledPage)
                                             alpha = turn.alpha
-                                            compositingStrategy = fade
+                                            compositingStrategy = HeldPicture.strategy(
+                                                PageEffects.held(lite, pagerState.isScrollInProgress, offset),
+                                                fade,
+                                            )
                                             scaleX = turn.scale * turn.squash
                                             scaleY = turn.scale
                                             rotationY = turn.rotationY
@@ -3357,8 +3391,14 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                                             // shape instead of flaring out towards the eye.
                                             cameraDistance = 14f * this.density
                                         }
+                                        // Where the page is now, and where it will rest, for its glass.
+                                        .onPlaced {
+                                            pageGlass.moves = it
+                                            pageGlass.rests = pagerSpot[0]
+                                        }
                                         .padding(horizontal = PAGE_MARGIN, vertical = 4.dp),
                                 )
+                                }
                                 }
                             }
 
@@ -3548,9 +3588,18 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         // blurred copy would be while the home screen goes out, so what is behind the drawer and the
         // library is quiet, not bare. Over the whole screen, not inside the home screen: that sinks
         // back as they open, and the veil went with it, a frame standing in from every edge.
+        // It fades on a layer of its own, so a frame of the swipe only changes how much of it is seen.
         if (blurBehind <= 0.dp && frosting) {
             val veil = palette.backdrop.first()
-            Box(Modifier.fillMaxSize().drawBehind { drawRect(veil, alpha = DrawerFrost.veil(frost.value)) })
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = DrawerFrost.veilShown(frost.value)
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    }
+                    .drawBehind { drawRect(veil, alpha = DrawerFrost.VEIL) }
+            )
         }
         // ------------------------------------------------------------ page overview
         // The page in view is read inside, so a swipe composes the overview's corner of the home
@@ -3610,6 +3659,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                 settings = settings,
                 focusSearch = focusSearch,
                 progress = drawerNow,
+                moving = { drawerMoving.value },
                 onDrag = { delta -> dragDrawer(delta) },
                 onDragStopped = { velocity -> settleDrawer(velocity) },
                 onOpen = {

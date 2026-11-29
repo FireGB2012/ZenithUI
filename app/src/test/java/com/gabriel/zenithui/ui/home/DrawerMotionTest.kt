@@ -2,8 +2,10 @@ package com.gabriel.zenithui.ui.home
 
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.ui.graphics.CompositingStrategy
 import com.gabriel.zenithui.ui.common.Motion
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -103,5 +105,37 @@ class DrawerMotionTest {
         assertEquals(1f, DrawerFrost.sharpAlpha(0f), 0f)
         // Once the blurred copy is all in, nothing sharp shows through where the blur is thin.
         assertEquals(0f, DrawerFrost.sharpAlpha(1f), 0f)
+    }
+
+    @Test
+    fun `something held is drawn once into a picture of its own, and is itself again once let go`() {
+        for (otherwise in listOf(CompositingStrategy.Auto, CompositingStrategy.ModulateAlpha)) {
+            assertEquals(CompositingStrategy.Offscreen, HeldPicture.strategy(held = true, otherwise = otherwise))
+            assertEquals(otherwise, HeldPicture.strategy(held = false, otherwise = otherwise))
+        }
+    }
+
+    @Test
+    fun `the veil fades on a layer of its own exactly as dark as it was drawn`() {
+        for (step in -10..110) {
+            val amount = step / 100f
+            assertEquals("at $amount", DrawerFrost.veil(amount), DrawerFrost.veilShown(amount) * DrawerFrost.VEIL, 1e-6f)
+        }
+        assertEquals(0f, DrawerFrost.veilShown(-1f), 0f)
+        assertEquals(1f, DrawerFrost.veilShown(3f), 0f)
+    }
+
+    @Test
+    fun `in Lite the drawer's apps come in with it, already in their places`() {
+        assertFalse(DrawerRise.oneByOne(lite = true))
+        assertTrue(DrawerRise.oneByOne(lite = false))
+    }
+
+    @Test
+    fun `in Lite the drawer is one picture while it moves, and only then`() {
+        assertTrue(DrawerSlide.held(lite = true, moving = true))
+        assertFalse(DrawerSlide.held(lite = true, moving = false))
+        assertFalse(DrawerSlide.held(lite = false, moving = true))
+        assertFalse(DrawerSlide.held(lite = false, moving = false))
     }
 }

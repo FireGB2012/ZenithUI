@@ -277,6 +277,9 @@ private const val LOOK_DUE_WAIT_MS = 1500L
  */
 private const val NEW_LOOK_WAIT_MS = 1200L
 
+/** How long after Use it in the coming home maker the home screen comes home on it: as Settings starts to go. */
+private const val USE_ARRIVAL_WAIT_MS = 150L
+
 private sealed interface HomeSheet {
     data class DrawerApp(val key: String) : HomeSheet
     /** One app's name, icon and whether its name shows. */
@@ -525,6 +528,8 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
     LaunchedEffect(widgetsOpen) { if (!widgetsOpen) stackOnto = null }
     // And the widget maker, over the gallery or straight over the home screen, while it is open.
     var makerOpen by remember { mutableStateOf<MakerOpen?>(null) }
+    // And the coming home maker, over Settings, while it is open.
+    var arrivalMakerOpen by remember { mutableStateOf<com.gabriel.zenithui.ui.settings.ArrivalMakerOpen?>(null) }
     // The home screen fades out and sinks back under either of them, exactly as far as it is covered:
     // as they come up, and as they are pulled away again by a finger.
     val homeCover = remember { HomeCover() }
@@ -938,20 +943,30 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
      * into, worked out as Zenith comes forward. With none, as after an unlock, the middle.
      */
     val arrivalFrom = remember { arrayOfNulls<Offset>(1) }
+    /** Shuffled, which order one of yours comes in this time: another every arrival. */
+    val arrivalSeed = remember { IntArray(1) }
     val power = remember(context) { context.getSystemService(android.os.PowerManager::class.java) }
 
     /**
-     * The wave to come home on, when Coming home is Liquid, from [arrivalFrom] or the middle of the
-     * screen, on the numbers in Advanced animation settings. Its light runs on the one ring of light,
-     * so the screen is measured for it as the ring itself is.
+     * The wave to come home on, when Coming home is Liquid or one of yours, from [arrivalFrom] or
+     * the middle of the screen: Liquid on the numbers in Advanced animation settings, one of yours as
+     * you made it, at their Speed. Its light runs on the one ring of light, so the screen is measured
+     * for it as the ring itself is. Read from the settings as they are this moment, so one of yours
+     * just made Coming home is the one that plays. One that is gone comes home as Liquid.
      */
     fun liquidWave(): LiquidWave? {
-        if (settings.arrival != LiquidArrival.STYLE) return null
+        val now = viewModel.settings.value
+        val made = com.gabriel.zenithui.data.MadeArrivals.inUse(now)
+        if (made == null && com.gabriel.zenithui.data.MadeArrivals.builtIn(now.arrival) != LiquidArrival.STYLE) return null
         val width = drawerWidthPx.takeIf { it > 0f } ?: hostView.width.toFloat()
         val height = drawerHeightPx.takeIf { it > 0f } ?: hostView.height.toFloat()
-        glassRing.screen = androidx.compose.ui.geometry.Size(width, height)
+        val screen = androidx.compose.ui.geometry.Size(width, height)
+        glassRing.screen = screen
         glassRing.density = ringDensity
         val at = arrivalFrom[0] ?: Offset(width / 2f, height / 2f)
+        if (made != null) {
+            return LiquidArrival.wave(made, at, screen, liveTuning, pxPerDp, ++arrivalSeed[0]) { from, light -> glassRing.reachFrom(from, light) }
+        }
         return LiquidArrival.wave(at, liveTuning, pxPerDp) { glassRing.reachFrom(at, it) }
     }
 
@@ -969,6 +984,15 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             // Arrived: past the end of every style, so a change of style finds nothing part way in.
             arrivalClock.snapTo(FlyIn.AT_REST)
         }
+    }
+
+    /** Comes home there and then, as after an unlock: for one of yours, just made Coming home in the maker. */
+    fun comeHomeNow() {
+        if (liveMotion.reduced) return
+        arrivalDepth.floatValue = FlyIn.FULL
+        arrivalFrom[0] = null
+        arrivalPending[0] = true
+        arrive()
     }
 
     /**
@@ -994,6 +1018,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
     LaunchedEffect(Unit) {
         viewModel.lookPut.collect {
             settingsOpen = false
+            arrivalMakerOpen = null
             hideSheet()
             pagerState.scrollToPage(0)
             if (!liveMotion.reduced) {
@@ -2581,7 +2606,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                 closeSearch()
                 return@LaunchedEffect
             }
-            val busy = (card != null && cardOpening) || sheetVisible || settingsOpen || widgetsOpen || makerOpen != null ||
+            val busy = (card != null && cardOpening) || sheetVisible || settingsOpen || widgetsOpen || makerOpen != null || arrivalMakerOpen != null ||
                 folderUp != null || drawer.value > 0.02f || resizingId != null || ambient || askingNewLook || searchOpen ||
                 holdMenu.open != null || alert != null || editing || customising
             val action = Gestures.actionFor(Gestures.HOME, viewModel.settings.value.gestures, lockHelper)
@@ -2593,8 +2618,9 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             endEdit()
             settingsOpen = false
             widgetsOpen = false
-            // What was being made is kept as it goes (see WidgetMaker).
+            // What was being made is kept as it goes (see WidgetMaker, ArrivalMaker).
             makerOpen = null
+            arrivalMakerOpen = null
             closeFolder()
             closeDrawer()
             closeSearch()
@@ -3881,7 +3907,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         // ------------------------------------------------------------ settings
         SettingsScreen(
             visible = settingsOpen,
-            covered = sheetVisible,
+            covered = sheetVisible || arrivalMakerOpen != null,
             settings = settings,
             plus = plus,
             preview = homePreview,
@@ -3912,6 +3938,15 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                     if (PictureService.enabled(context)) PictureService.openSettings(context) else showSheet(HomeSheet.AppPictures)
                 },
                 notchAccess = { which -> showSheet(HomeSheet.NotchAccess(which)) },
+                arrivalMaker = { design ->
+                    val made = viewModel.settings.value.madeArrivals
+                    when {
+                        design != null -> arrivalMakerOpen = com.gabriel.zenithui.ui.settings.ArrivalMakerOpen(design, isNew = false)
+                        com.gabriel.zenithui.data.MadeArrivals.canMakeMore(made) ->
+                            arrivalMakerOpen = com.gabriel.zenithui.ui.settings.ArrivalMakerOpen.fresh(made)
+                        else -> Toast.makeText(context, "You've made as many as there can be. Delete one to make another.", Toast.LENGTH_SHORT).show()
+                    }
+                },
                 // Saving, switching, scheduling and sharing are Plus; opening a code and
                 // deleting a Look of your own never are.
                 looks = LookActions(
@@ -3943,6 +3978,27 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             ),
             onDismiss = { settingsOpen = false },
             looks = looks,
+        )
+
+        // ------------------------------------------------------------ the coming home maker
+        com.gabriel.zenithui.ui.settings.ArrivalMaker(
+            open = arrivalMakerOpen,
+            settings = settings,
+            preview = homePreview,
+            onKeep = viewModel::keepMadeArrival,
+            onUse = { design ->
+                viewModel.useMadeArrival(design)
+                arrivalMakerOpen = null
+                settingsOpen = false
+                // Played on the real home screen as the pages go, so the first thing seen is what
+                // an unlock now looks like.
+                scope.launch {
+                    delay(USE_ARRIVAL_WAIT_MS)
+                    comeHomeNow()
+                }
+            },
+            onDelete = { design -> viewModel.deleteMadeArrival(design.id) },
+            onClose = { arrivalMakerOpen = null },
         )
 
         // ------------------------------------------------------------ widgets

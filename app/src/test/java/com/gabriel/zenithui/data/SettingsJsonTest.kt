@@ -91,6 +91,7 @@ class SettingsJsonTest {
         wallBackdrop = 0xFF101018,
         wallDark = false,
         arrival = "cascade",
+        madeArrivals = listOf(ArrivalStarter.RAIN.madeAs("rain1", "Rain"), ArrivalStarter.FLIP.madeAs("flip1", "Doors")),
         drawerArrival = "grow",
         press = "ripple",
         dockStyle = "floating",

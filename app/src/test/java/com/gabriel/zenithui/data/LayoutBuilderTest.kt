@@ -50,6 +50,21 @@ class LayoutBuilderTest {
     }
 
     @Test
+    fun `what is put down first keeps its place, lower on the page or not`() {
+        // Two on the same cell: ordinarily the one higher up the page wins it.
+        val high = app("high", 1, 0)
+        val low = app("low", 1, 4)
+        val clash = low.moved(0, 1, 0)
+        assertEquals(high, LayoutBuilder.settle(listOf(high, clash), 4, 5, free = false).first { it.id == "high" })
+        // Named first, the other keeps it and the one that was higher moves aside.
+        val settled = LayoutBuilder.settle(listOf(high, clash), 4, 5, free = false, first = setOf("low"))
+        assertEquals(clash, settled.first { it.id == "low" })
+        assertTrue(settled.first { it.id == "high" } != high)
+        // In the same order as given.
+        assertEquals(listOf("high", "low"), settled.map { it.id })
+    }
+
+    @Test
     fun `a layout already on whole rows is left alone`() {
         val items = listOf(widget("clock", 0, 0, 2, 8), app("a", 2, 0), app("b", 0, 8), app("c", 3, 16))
         assertEquals(items, LayoutBuilder.settle(items, 4, 5, free = false))

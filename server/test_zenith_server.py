@@ -8,6 +8,7 @@ over HTTP, the way the app does. Google's part is tried with keys made for the p
 
 import base64
 import contextlib
+import gzip
 import hashlib
 import io
 import json
@@ -561,6 +562,131 @@ class ApiTest(unittest.TestCase):
     def test_looks_cannot_be_guessed_by_asking_over_and_over(self):
         answers = [self.call("GET", "/v1/look?code=BCDFGH")[0] for _ in range(61)]
         self.assertEqual([404] * 60 + [429], answers)
+
+    # ---- as little as can be sent and kept
+
+    def fetch(self, path, headers=None, method="GET", data=None):
+        """One request, answered as it came: status, headers, and the body's bytes untouched (urllib never unpacks gzip)."""
+        request = urllib.request.Request(self.base + path, method=method, headers=headers or {}, data=data)
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return response.status, response.headers, response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.headers, error.read()
+
+    def test_looks_and_backups_are_kept_gzipped_and_come_back_exactly_as_sent(self):
+        token_, _ = self.account()
+        code = self.share(token_)
+        backup = '{"format":"zenith-ui-backup","version":1,"settings":{"userName":"Gabriel \\u00e6"},"layout":[]}'.encode()
+        self.assertEqual(200, self.call("PUT", "/v1/backup", token=token_, raw=backup)[0])
+        database = self.database()
+        for (body,) in database.execute("SELECT body FROM looks UNION ALL SELECT body FROM backups"):
+            self.assertEqual(b"\x1f\x8b", bytes(body)[:2])
+        # Unpacked for a caller that does not read gzip...
+        status, headers, body = self.fetch("/v1/look?code=" + code)
+        self.assertEqual((200, None, self.LOOK), (status, headers["Content-Encoding"], body))
+        # ...and sent as it is kept to one that does, which unpacks to the very bytes that were shared.
+        for asked in ("gzip", "deflate, gzip;q=0.8", "*"):
+            status, headers, body = self.fetch("/v1/look?code=" + code, {"Accept-Encoding": asked})
+            self.assertEqual((200, "gzip", self.LOOK), (status, headers["Content-Encoding"], gzip.decompress(body)), asked)
+            self.assertIn("Accept-Encoding", headers["Vary"])
+        self.assertIsNone(self.fetch("/v1/look?code=" + code, {"Accept-Encoding": "gzip;q=0, br"})[1]["Content-Encoding"])
+        status, headers, body = self.fetch("/v1/backup", {"Authorization": "Bearer " + token_, "Accept-Encoding": "gzip"})
+        self.assertEqual((200, "gzip", backup), (status, headers["Content-Encoding"], gzip.decompress(body)))
+        self.assertTrue(headers["X-Zenith-Saved-At"].isdigit())
+        self.assertEqual(backup, self.fetch("/v1/backup", {"Authorization": "Bearer " + token_})[2])
+
+    def test_what_was_kept_before_gzip_still_reads_and_compact_packs_it(self):
+        token_, account = self.account()
+        old_look = b'{"format":"zenith-look","version":1,"name":"Old","settings":{},"layout":[]}'
+        old_backup = b'{\n  "format": "zenith-ui-backup",\n  "layout": []\n}'
+        with self.database() as database:
+            account_id = database.execute("SELECT id FROM accounts").fetchone()[0]
+            database.execute("INSERT INTO looks(code, account_id, name, body, created) VALUES ('BCDFGH', ?, 'Old', ?, 1)", (account_id, old_look))
+            database.execute("INSERT INTO backups(account_id, body, saved_at) VALUES (?, ?, 1)", (account_id, old_backup))
+        self.assertEqual(old_look, self.fetch("/v1/look?code=BCDFGH")[2])
+        self.assertEqual(old_look, self.fetch("/v1/look?code=BCDFGH", {"Accept-Encoding": "gzip"})[2])
+        self.assertEqual(old_backup, self.fetch("/v1/backup", {"Authorization": "Bearer " + token_})[2])
+        new = self.share(token_)
+        self.assertEqual(0, self.keeper("--compact"))
+        for (body,) in self.database().execute("SELECT body FROM looks UNION ALL SELECT body FROM backups"):
+            self.assertEqual(b"\x1f\x8b", bytes(body)[:2])
+        self.assertEqual(old_look, self.fetch("/v1/look?code=BCDFGH")[2])
+        self.assertEqual(old_backup, self.fetch("/v1/backup", {"Authorization": "Bearer " + token_})[2])
+        self.assertEqual(self.LOOK, self.fetch("/v1/look?code=" + new)[2])
+        self.assertEqual(old_look, gzip.decompress(self.fetch("/v1/look?code=BCDFGH", {"Accept-Encoding": "gzip"})[2]))
+        # Twice is the same as once.
+        self.assertEqual(0, self.keeper("--compact"))
+        self.assertEqual(old_backup, self.fetch("/v1/backup", {"Authorization": "Bearer " + token_})[2])
+
+    def test_a_look_or_backup_may_come_gzipped_but_never_more_than_it_may_be_once_unpacked(self):
+        self.unlimited()
+        token_, _ = self.account()
+        sent = {"Authorization": "Bearer " + token_, "Content-Encoding": "gzip", "Content-Type": "application/json"}
+        status, _, body = self.fetch("/v1/looks", sent, "POST", gzip.compress(self.LOOK))
+        self.assertEqual(201, status, body)
+        self.assertEqual(self.LOOK, self.fetch("/v1/look?code=" + json.loads(body)["code"])[2])
+        backup = b'{"format":"zenith-ui-backup","version":1,"layout":[]}'
+        self.assertEqual(200, self.fetch("/v1/backup", sent, "PUT", gzip.compress(backup))[0])
+        self.assertEqual(backup, self.fetch("/v1/backup", {"Authorization": "Bearer " + token_})[2])
+        # A few kilobytes that unpack past the limit: refused, and never unpacked in full.
+        bomb = gzip.compress(b'{"format":"zenith-look","pad":"' + b"x" * (64 * 1024 * 1024) + b'"}')
+        self.assertLess(len(bomb), zenith.MAX_LOOK_BODY)
+        status, _, body = self.fetch("/v1/looks", sent, "POST", bomb)
+        self.assertEqual((413, "too_big"), (status, json.loads(body)["error"]))
+        status, _, body = self.fetch("/v1/backup", sent, "PUT", gzip.compress(b'{"format":"zenith-ui-backup","pad":"' + b"x" * zenith.MAX_BACKUP_BODY + b'"}'))
+        self.assertEqual((413, "too_big"), (status, json.loads(body)["error"]))
+        for broken in (b"not gzip at all", gzip.compress(self.LOOK)[:-9], gzip.compress(self.LOOK) + b"more", b""):
+            status, _, body = self.fetch("/v1/looks", sent, "POST", broken)
+            self.assertEqual((400, "bad_gzip"), (status, json.loads(body)["error"]), broken[:20])
+        status, _, body = self.fetch("/v1/looks", dict(sent, **{"Content-Encoding": "br"}), "POST", self.LOOK)
+        self.assertEqual((415, "encoding"), (status, json.loads(body)["error"]))
+        self.assertEqual(1, self.database().execute("SELECT COUNT(*) FROM looks").fetchone()[0])
+
+    def test_the_featured_shelf_comes_whole_in_one_answer_and_not_again_while_it_is_the_same(self):
+        token_, _ = self.account()
+        first = self.share(token_)
+        other = b'{"format":"zenith-look","version":1,"name":"Day","settings":{"paletteId":"peach"},"layout":[{"t":"app"}]}'
+        second = self.share(token_, other)
+        self.assertEqual(0, self.keeper("--feature", first))
+        self.assertEqual(0, self.keeper("--feature", second))
+        status, headers, body = self.fetch("/v1/looks/featured?full=1")
+        self.assertEqual(200, status)
+        tag = headers["ETag"]
+        self.assertRegex(tag, '^"[0-9a-f]{16,}"$')
+        self.assertEqual({"looks": [{"code": second, "name": "Day", "look": json.loads(other)},
+                                    {"code": first, "name": "Night ✨", "look": json.loads(self.LOOK)}]}, json.loads(body))
+        # Gzipped as one for a caller that reads gzip, under the same tag.
+        status, headers, packed = self.fetch("/v1/looks/featured?full=1", {"Accept-Encoding": "gzip"})
+        self.assertEqual((200, "gzip", tag, body), (status, headers["Content-Encoding"], headers["ETag"], gzip.decompress(packed)))
+        # Asked again with what it has: nothing to send.
+        for asked in (tag, "W/" + tag, '"other", ' + tag, "*"):
+            status, headers, nothing = self.fetch("/v1/looks/featured?full=1", {"If-None-Match": asked, "Accept-Encoding": "gzip"})
+            self.assertEqual((304, tag, b""), (status, headers["ETag"], nothing), asked)
+        self.assertEqual(200, self.fetch("/v1/looks/featured?full=1", {"If-None-Match": '"stale"'})[0])
+        # A change to the shelf is a new tag.
+        self.assertEqual(0, self.keeper("--unfeature", first))
+        status, headers, body = self.fetch("/v1/looks/featured?full=1", {"If-None-Match": tag})
+        self.assertEqual(200, status)
+        self.assertNotEqual(tag, headers["ETag"])
+        self.assertEqual([second], [one["code"] for one in json.loads(body)["looks"]])
+        # Older apps ask without full=1 and get the list as it always was.
+        self.assertEqual({"looks": [{"code": second, "name": "Day"}]}, self.call("GET", "/v1/looks/featured")[1])
+
+    def test_the_whole_shelf_holds_what_the_app_shows_and_stays_small_enough_to_read(self):
+        self.unlimited()
+        token_, _ = self.account()
+        codes = [self.share(token_) for _ in range(zenith.FEATURED_WHOLE + 2)]
+        for code in codes:
+            self.keeper("--feature", code)
+        looks = json.loads(self.fetch("/v1/looks/featured?full=1")[2])["looks"]
+        self.assertEqual(zenith.FEATURED_WHOLE, len(looks))
+        self.assertEqual(codes[::-1][:zenith.FEATURED_WHOLE], [one["code"] for one in looks])
+        # Past the most one answer may hold, the rest are named by their code only: the app opens those one by one.
+        with unittest.mock.patch.object(zenith, "MAX_FEATURED_ANSWER", 3 * len(self.LOOK)):
+            looks = json.loads(self.fetch("/v1/looks/featured?full=1")[2])["looks"]
+        self.assertEqual(zenith.FEATURED_WHOLE, len(looks))
+        self.assertEqual([True] * 3 + [False] * (zenith.FEATURED_WHOLE - 3), ["look" in one for one in looks])
 
     # ---- the edges
 

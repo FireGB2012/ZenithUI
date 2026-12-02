@@ -144,6 +144,27 @@ class ZenithServerTest {
         assertTrue(server.shareLook("made-up", look).no().signedOut)
         // Nothing is featured until the server's keeper says so, from its command line.
         assertEquals(emptyList<SharedLook>(), server.featuredLooks().yes())
+        // Connect's shelf comes whole in one ask, and is not sent again while it is the same.
+        val none = server.featuredShelf(null).yes() as Shelf.Fresh
+        assertEquals(emptyList<FeaturedLook>(), none.looks)
+        assertEquals(Shelf.Same, server.featuredShelf(none.tag).yes())
+        assertTrue(keeper("--feature", code))
+        assertEquals(listOf(SharedLook(code, "Night ✨")), server.featuredLooks().yes())
+        val shelf = server.featuredShelf(none.tag).yes() as Shelf.Fresh
+        assertEquals(listOf(code), shelf.looks.map { it.code })
+        assertEquals("aurora", Look.fromJson(JSONObject(shelf.looks.single().look!!))?.let(Looks::paletteOf))
+        assertEquals(Shelf.Same, server.featuredShelf(shelf.tag).yes())
+        // Kept on the phone: asked about after, and opened from the copy.
+        val copy = File.createTempFile("zenith-featured-", ".json").also { it.delete() }
+        try {
+            assertEquals(listOf("Night ✨"), FeaturedShelf(server, copy).load().yes().map { it.name })
+            assertEquals(listOf("Night ✨"), FeaturedShelf(server, copy).load().yes().map { it.name })
+            assertEquals("Night ✨", Look.fromJson(JSONObject(FeaturedShelf(server, copy).look(code)!!))?.name)
+        } finally {
+            copy.delete()
+        }
+        assertTrue(keeper("--unfeature", code))
+        assertEquals(none.tag, (server.featuredShelf(shelf.tag).yes() as Shelf.Fresh).tag)
         // Only the account that shared a Look can take it back.
         assertEquals("no_look", server.deleteLook(friend.token, code).no().error)
         server.deleteLook(mine.token, code).yes()
@@ -179,6 +200,20 @@ class ZenithServerTest {
         private var process: Process? = null
         private var database: File? = null
 
+        /** Python and the server program, for what its keeper does from the command line. */
+        private var keeperCommand: List<String> = emptyList()
+
+        /** Runs the server's command line on its database, as its keeper would: true when it did what it was asked. */
+        private fun keeper(vararg arguments: String): Boolean {
+            if (keeperCommand.isEmpty()) return false
+            val run = ProcessBuilder(keeperCommand + arguments)
+                .redirectErrorStream(true)
+                .apply { environment()["ZENITH_DB"] = database!!.absolutePath }
+                .start()
+            run.inputStream.readBytes()
+            return run.waitFor(30, TimeUnit.SECONDS) && run.exitValue() == 0
+        }
+
         /** Where the server is listening, or null when there is no Python to run it with. */
         private var address: String? = null
 
@@ -205,6 +240,7 @@ class ZenithServerTest {
                 .start()
             process = started
             database = file
+            keeperCommand = listOf(python, program.absolutePath)
             val base = "http://127.0.0.1:$port"
             repeat(100) {
                 val up = runCatching { URL("$base/v1/health").openStream().use { it.readBytes() }.isNotEmpty() }.getOrDefault(false)

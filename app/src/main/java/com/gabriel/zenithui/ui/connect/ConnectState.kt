@@ -21,9 +21,6 @@ import com.gabriel.zenithui.data.connect.ServerState
 import com.gabriel.zenithui.data.connect.SetupSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -98,7 +95,7 @@ class ConnectState(private val scope: CoroutineScope) {
 
     var server by mutableStateOf(ServerState.ASKING)
         private set
-    /** The Looks the server's keeper features, each fetched by its code. */
+    /** The Looks the server's keeper features: its Featured shelf, kept on the phone between asks. */
     var featured by mutableStateOf<List<ConnectSetup>>(emptyList())
         private set
     var featuredLoading by mutableStateOf(false)
@@ -183,8 +180,9 @@ class ConnectState(private val scope: CoroutineScope) {
     // ------------------------------------------------------------------ the server
 
     /**
-     * Asks the server how it is and what it features: when Connect opens, at most once a minute,
-     * or now with [force] (Try again). A build with no server asks nothing.
+     * Asks the server what it features, which is also how Connect knows it is there: when Connect
+     * opens, at most once a minute, or now with [force] (Try again). One ask, which costs next to
+     * nothing while the shelf is the same. A build with no server asks nothing.
      */
     fun load(bridge: ConnectBridge, force: Boolean = false) {
         if (!bridge.server) {
@@ -198,22 +196,13 @@ class ConnectState(private val scope: CoroutineScope) {
             if (server != ServerState.UP || force) server = ServerState.ASKING
             featuredLoading = true
             try {
-                server = when (bridge.serverUp()) {
-                    null -> ServerState.NONE
-                    false -> ServerState.DOWN
-                    true -> ServerState.UP
-                }
-                if (server == ServerState.UP) {
-                    val shared = bridge.featured().take(MOST_FEATURED)
-                    // Each by its code, all at once: the list names them, the code holds the Look.
-                    featured = coroutineScope {
-                        shared.map { one ->
-                            async {
-                                bridge.lookByCode(one.code).first?.let { look ->
-                                    ConnectSetup.of(look.copy(name = one.name.ifBlank { look.name }), SetupSource.FEATURED, one.code)
-                                }
-                            }
-                        }.awaitAll().filterNotNull()
+                val shelf = bridge.featured()
+                if (shelf == null) {
+                    server = ServerState.DOWN
+                } else {
+                    server = ServerState.UP
+                    featured = shelf.take(MOST_FEATURED).map { (one, look) ->
+                        ConnectSetup.of(look.copy(name = one.name.ifBlank { look.name }), SetupSource.FEATURED, one.code)
                     }
                     loadedAt = SystemClock.elapsedRealtime()
                 }

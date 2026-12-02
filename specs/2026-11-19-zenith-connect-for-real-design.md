@@ -34,7 +34,9 @@ somebody saved, their home screen. There are four sources (`SetupSource`):
   or Dark, a wallpaper design in a colour set, an icon style and a widget look. Worn over your own
   home screen, so your apps stay where they are. All free, none that move (the test holds them to it).
 - **Featured**: the Looks the server's keeper featured (`python3 zenith_server.py --feature CODE`),
-  listed by `GET /v1/looks/featured` and each fetched by `GET /v1/look?code=`.
+  listed by `GET /v1/looks/featured` and each fetched by `GET /v1/look?code=`. (Since 2026-12-02,
+  one `GET /v1/looks/featured?full=1` with the Looks inside, kept on the phone: see
+  `2026-12-02-lean-connect-server-design.md`.)
 - **By code**: any shared Look, typed or pasted (`ConnectCodes.clean` takes `LOOK-ABC234`,
   `abc 234`, `zenith://look/ABC234` or a whole message with the code in it). It is opened, never
   put on, until Apply is tapped.

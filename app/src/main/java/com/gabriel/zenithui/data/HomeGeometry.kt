@@ -54,10 +54,12 @@ class HomeGeometry(
 
     /**
      * The grid's top left corner inside the page area. Rows kept to an iPhone's height stand at
-     * the top, with what is left under them.
+     * the top, with what is left under them. A page with fewer pixels than rows, as Android can
+     * measure it for a frame, still has its grid start inside it: the home page pads by these, and
+     * padding below nothing throws.
      */
-    val originX: Int = (width - gridWidth) / 2
-    val originY: Int = if (rowHeight < fullRow) 0 else (height - gridHeight) / 2
+    val originX: Int = ((width - gridWidth) / 2).coerceAtLeast(0)
+    val originY: Int = (if (rowHeight < fullRow) 0 else (height - gridHeight) / 2).coerceAtLeast(0)
 
     /** The icon size in dp, as it is handed to an icon, and the pixels that comes to. */
     val iconDp: Float = iconSizeDp(cellWidth / density, rowHeight / density, showLabels)

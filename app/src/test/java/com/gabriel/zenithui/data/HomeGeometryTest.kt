@@ -252,6 +252,19 @@ class HomeGeometryTest {
     }
 
     @Test
+    fun `a page with less room than its rows still starts its grid inside it`() {
+        // Android can measure the page at next to nothing for a frame, in a small window or split
+        // screen. The iPhone grid kept its rows a pixel tall all the same and stood them above the
+        // page, and the home screen crashed on the padding below nothing (4.0.2, Play Console).
+        for (ratio in listOf(0f, HomeGeometry.IPHONE_ROW_RATIO)) {
+            for (width in 0..8) for (height in 0..8) {
+                val g = HomeGeometry(width, height, columns = 4, rows = 6, density = 2.625f, showLabels = true, rowRatio = ratio)
+                assertTrue("$width x $height, row ratio $ratio: ${g.originX}, ${g.originY}", g.originX >= 0 && g.originY >= 0)
+            }
+        }
+    }
+
+    @Test
     fun `the floating dock has room for the biggest icon, and the Search band for its pill`() {
         // Neither follows the page, so they are sized for the biggest icon a page can have. A dock
         // that shrank with icons shrinking to fit cramped rows would hand the page more room, the

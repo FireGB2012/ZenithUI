@@ -185,6 +185,26 @@ Zenith 4.1: make your own coming home.
 - Smoother app drawer and page swipes in Lite
 ```
 
+For 4.1.1 (120), if 4.1 (119) is already up: the crash fixes (156 characters).
+
+```
+Fixes a crash.
+- Choosing a font in Settings, Look no longer closes Zenith
+- Two rarer crashes fixed, in a small Quick Toggles widget and on the home screen
+```
+
+If 119 never went up, 4.1's text with the fix added (482 characters):
+
+```
+Zenith 4.1.1: make your own coming home.
+- Make your own unlock animation: start from Liquid, Pop, Rise, Rain, Spin, Flip, Zoom or Scatter and change how it moves
+- A new Zenith icon that fits every icon shape, themed icons too
+- Other apps' widgets are easier to find, at the top of Widgets, and more of them show up
+- Turn a tablet or foldable round and back, and everything stays where it was
+- Smoother app drawer and page swipes in Lite
+- No more crash when you change the font
+```
+
 The full description doesn't name Zenith Connect yet. It is at 3,968 of 4,000 characters, so a
 paragraph on Connect needs something else cut first.
 

@@ -107,6 +107,13 @@ data class News(val version: String, val date: String, val title: String, val li
 object ConnectNews {
     val all: List<News> = listOf(
         News(
+            "4.1.1", "2 Dec 2026", "Fewer crashes",
+            listOf(
+                "Choosing a font or a numbers font in Settings, Look no longer closes Zenith a moment later.",
+                "Two rarer crashes are gone too: one in a small Quick Toggles widget, and one on the home screen.",
+            ),
+        ),
+        News(
             "4.1", "29 Nov 2026", "Make your own coming home",
             listOf(
                 "Settings, Motion & feel, Coming home has Make your own: start from Liquid, Pop, Rise, Rain, Spin, Flip, Zoom or Scatter, then change how your home screen moves, spins, fades and bounces in. Keep up to twelve of yours.",

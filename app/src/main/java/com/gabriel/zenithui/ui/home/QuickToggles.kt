@@ -256,6 +256,12 @@ internal object ToggleSymbols {
 /** A tile's disc: most of its height, inside the tile's round end. */
 private fun tileDisc(tileHeight: Dp): Dp = (tileHeight * 0.6f).coerceIn(30.dp, 40.dp)
 
+/**
+ * From a tile's round end to its disc: as far as from its top and bottom to the disc. In a tile
+ * under 30 dp the disc is the taller, and padding below nothing throws, so it starts at the end.
+ */
+internal fun tileLead(tileHeight: Dp): Dp = ((tileHeight - tileDisc(tileHeight)) / 2).coerceAtLeast(0.dp)
+
 // ---------------------------------------------------------------------- the widget
 
 /**
@@ -480,7 +486,7 @@ private fun ToggleTile(toggle: QuickToggle, name: String, scale: Float, height: 
             .clip(RoundedCornerShape(percent = 50))
             .then(if (bare) Modifier else Modifier.background(tileBody(palette)))
             .clickable(role = if (toggle.option.id == "torch") Role.Switch else Role.Button, onClick = toggle.onClick)
-            .padding(start = (height - disc) / 2, end = TILE_END),
+            .padding(start = tileLead(height), end = TILE_END),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (bare) BareSymbol(toggle, disc * 0.8f) else LitDisc(toggle, disc, ToggleSymbols.tile(disc))

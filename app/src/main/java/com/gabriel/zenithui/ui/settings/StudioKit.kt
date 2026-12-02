@@ -1,6 +1,7 @@
 package com.gabriel.zenithui.ui.settings
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gabriel.zenithui.ui.common.appearIn
@@ -45,6 +47,19 @@ import com.gabriel.zenithui.ui.theme.ZenithFonts
 import com.gabriel.zenithui.ui.theme.corners
 import com.gabriel.zenithui.ui.theme.inkOnTint
 import kotlinx.coroutines.launch
+
+/** How far a chosen font's tile stands in from its ring. */
+internal val FONT_RING_INSET = 4.dp
+
+/** How the tile springs in from its ring and back out: with a little bounce. */
+internal val FONT_RING_SPRING: SpringSpec<Dp> = spring(dampingRatio = 0.7f, stiffness = 420f)
+
+/**
+ * The inset a tile is drawn with, from where [FONT_RING_SPRING] has it. Let go, the spring swings a
+ * fifth of a dp below nothing on its way back, and padding below nothing throws: that crashed every
+ * change of Font or Numbers on 4.0.2. So it stops at nothing.
+ */
+internal fun fontRingInset(springing: Dp): Dp = springing.coerceAtLeast(0.dp)
 
 /**
  * One typeface to choose: a tile showing [sample] set in it, its name under it. The chosen one
@@ -63,7 +78,8 @@ private fun FontTile(name: String, sample: String, family: FontFamily, weight: F
     }
     val ring by animateColorAsState(if (selected) palette.onGlass else Color.Transparent, tween(220), label = "fontRing")
     val fill by animateColorAsState(if (selected) palette.accent.copy(alpha = 0.22f) else palette.onGlass.copy(alpha = 0.07f), tween(220), label = "fontFill")
-    val inset by animateDpAsState(if (selected) 4.dp else 0.dp, spring(dampingRatio = 0.7f, stiffness = 420f), label = "fontInset")
+    val springing by animateDpAsState(if (selected) FONT_RING_INSET else 0.dp, FONT_RING_SPRING, label = "fontInset")
+    val inset = fontRingInset(springing)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier

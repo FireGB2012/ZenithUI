@@ -39,9 +39,12 @@ class ConnectBridge(
     val wear: (name: String, wearing: Wearing, lookId: String) -> Unit,
     /** Takes off what Connect put on last. False when there was nothing to take off. */
     val takeOff: () -> Boolean,
-    /** Whether the server answers; null for a build with none. */
-    val serverUp: suspend () -> Boolean?,
-    val featured: suspend () -> List<SharedLook>,
+    /**
+     * The Featured shelf: each Look the server's keeper features, by its code and name, with the
+     * Look it is. Null when the server could not be reached. It is the one thing Connect asks for
+     * when it opens, and it costs next to nothing while the shelf is the same.
+     */
+    val featured: suspend () -> List<Pair<SharedLook, Look>>?,
     /** A shared Look by its code, without putting it on: the Look, or why not. */
     val lookByCode: suspend (String) -> Pair<Look?, String?>,
     /** Saves the home screen as it is now as a Look with this name. */

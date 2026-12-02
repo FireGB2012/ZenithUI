@@ -35,7 +35,6 @@ class ShareAgainTest {
         owns = { true },
         wear = { _, _, _ -> },
         takeOff = { false },
-        serverUp = { true },
         featured = { emptyList() },
         lookByCode = { null to null },
         saveLook = { name -> Look("look-${saved.size}", name, "{}", "[]", 0L).also { saved.add(0, it) } },

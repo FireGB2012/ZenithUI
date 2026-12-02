@@ -115,4 +115,16 @@ class ZenithConfigTest {
         assertEquals(Looks.MOST, back.looks.size)
         assertEquals(look, back.looks.first())
     }
+
+    @Test
+    fun `a backup sent to the account leaves out the spaces and reads back the same`() {
+        // A file is laid out for a person to read; the copy in the account is only ever read by Zenith.
+        val file = Backup.encode(config)
+        val sent = Backup.encode(config, readable = false)
+        assertTrue(file.contains("\n  "))
+        assertFalse(sent.contains("\n"))
+        assertTrue("sent is ${sent.length} of ${file.length}", sent.length < file.length)
+        assertEquals(config, Backup.decode(sent))
+        assertEquals(Backup.decode(file), Backup.decode(sent))
+    }
 }

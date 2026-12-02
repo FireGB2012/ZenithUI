@@ -26,7 +26,7 @@ Adapt paths and commands to this system, but keep the shape.
    ```
    sha256sum /opt/zenith/zenith_server.py
    ```
-   It must print `f3c10ad96ce9e2902e68ddb9686ac9abf1d041ef62a41f410e48e7e152f7a20c`. If it does not, the copy was damaged (line endings, a missing last line, trailing spaces): fix the copy. Do not go on with a file that does not match. The file ends with one newline after `sys.exit(main(sys.argv[1:]))`.
+   It must print `f149ae4575c48b9dcb24a6e894bd61608ae3c42c647e54736b15461e129a9850`. If it does not, the copy was damaged (line endings, a missing last line, trailing spaces): fix the copy. Do not go on with a file that does not match. The file ends with one newline after `sys.exit(main(sys.argv[1:]))`.
 5. Try it, as the `zenith` user:
    ```
    sudo -u zenith python3 /opt/zenith/zenith_server.py --selftest
@@ -125,6 +125,7 @@ Adapt paths and commands to this system, but keep the shape.
 
 - **Google sign-in.** When I give you a Google "Web application" client ID (it ends in `.apps.googleusercontent.com`), put it in `/etc/zenith.env` as `ZENITH_GOOGLE_CLIENT_ID=...`, run `systemctl restart zenith`, and check that `/v1/health` now says `"google":true`. The server then needs to be able to reach `https://www.googleapis.com` going out.
 - **Updating.** I may send a newer `zenith_server.py` with a new checksum. Replace the file, check the checksum, run `--selftest`, `systemctl restart zenith`, run `--check` again. The database stays where it is.
+- **Packing what was kept before.** Looks and backups are kept gzipped since the version that has `--compact`. After updating to it from an older one, once: `systemctl stop zenith`, then `sudo -u zenith env ZENITH_DB=/var/lib/zenith/zenith.db python3 /opt/zenith/zenith_server.py --compact` (it prints how many it packed and how big the database was before and after), then `systemctl start zenith`. Running it again does no harm: it packs only what is not packed yet.
 - **Featured Looks.** The app lists a few Looks for everybody to try, and only ones I have chosen. When I send you a code such as `LOOK-BCD234`, run `sudo -u zenith env ZENITH_DB=/var/lib/zenith/zenith.db python3 /opt/zenith/zenith_server.py --feature LOOK-BCD234` (and `--unfeature` the same way to take one off). Never feature a Look I did not name.
 - **Looking at it.** `journalctl -u zenith` shows one line for each request (method, path, status) and never a password, a token or a request body.
 
@@ -168,6 +169,7 @@ in one SQLite file.
     python3 zenith_server.py --check URL     try a running server from outside, over its real address
     python3 zenith_server.py --feature CODE  show a shared Look in the app's Featured list
     python3 zenith_server.py --unfeature CODE  take it off again
+    python3 zenith_server.py --compact       gzip what was kept before this version, and give the room back
 
 Settings come from the environment:
 
@@ -186,10 +188,15 @@ was sent; and each Look the account shared, under its code, until the account is
 Looks are featured is set only from this command line, so nothing anybody uploads is shown to
 anybody else unless the person running the server chose it. Passwords, tokens and request bodies
 are never written to the log.
+
+Looks and backups are kept gzipped, which unpacks to exactly the bytes that were sent, and go out
+as they are kept to a phone that reads gzip (Android always does). A phone may send them gzipped
+too. The Featured shelf comes whole in one answer, with a tag that says nothing changed next time.
 """
 
 import base64
 import collections
+import gzip
 import hashlib
 import hmac
 import json
@@ -205,6 +212,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 API_VERSION = 1
@@ -222,8 +230,15 @@ MAX_LOOK_BODY = 256 * 1024
 # The newest this many of an account's shared Looks are kept; older ones go, unless featured.
 MAX_LOOKS_PER_ACCOUNT = 20
 MAX_FEATURED = 30
+# The Featured shelf whole (?full=1): the newest this many, which is what the app shows, and no
+# more than this much of them unpacked, well under the megabyte the app reads of one answer. One
+# that would go past it is named by its code alone, and the app opens it by its code.
+FEATURED_WHOLE = 12
+MAX_FEATURED_ANSWER = 768 * 1024
 # How much of a request nobody asked to read is still read before answering; see Handler.drain.
 MAX_DRAIN = 2 * 1024 * 1024
+
+GZIP_MAGIC = b"\x1f\x8b"
 
 SESSION_IDLE_SECONDS = 400 * 24 * 3600
 MAX_SESSIONS_PER_ACCOUNT = 20
@@ -527,6 +542,63 @@ def new_session(db, account_id):
     return token
 
 
+# ----------------------------------------------------------------------------- gzip
+
+def pack(data):
+    """A Look or a backup as it is kept: gzipped, the same bytes every time for the same JSON."""
+    return gzip.compress(data, compresslevel=9, mtime=0)
+
+
+def unpack(data, limit):
+    """
+    What a phone sent gzipped, unpacked: never more than limit, since a few kilobytes of gzip can
+    unpack to gigabytes, so it is never unpacked further than one byte past the limit. Anything
+    that is not one whole gzip stream is refused.
+    """
+    inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        out = inflater.decompress(data, limit + 1)
+    except zlib.error:
+        raise Refused(400, "bad_gzip", "That is not gzip.")
+    if len(out) > limit:
+        raise Refused(413, "too_big", "That is too big.")
+    if not inflater.eof or inflater.unused_data:
+        raise Refused(400, "bad_gzip", "That is not gzip.")
+    return out
+
+
+def kept(blob):
+    """A Look or a backup exactly as it was sent. Ones kept before this version are not gzipped (see --compact)."""
+    blob = bytes(blob)
+    return gzip.decompress(blob) if blob[:2] == GZIP_MAGIC else blob
+
+
+def compact(store):
+    """
+    Gzips every Look and backup kept before this version, a hundred at a time so the server can go
+    on answering in between, then gives the room back to the disk. Answers how many it packed.
+    """
+    packed = 0
+    for table, key in (("looks", "code"), ("backups", "account_id")):
+        while True:
+            def work(db):
+                rows = db.execute("SELECT %s AS k, body FROM %s WHERE substr(body, 1, 2) != ? LIMIT 100" % (key, table),
+                                  (GZIP_MAGIC,)).fetchall()
+                for row in rows:
+                    db.execute("UPDATE %s SET body=? WHERE %s=?" % (table, key), (pack(bytes(row["body"])), row["k"]))
+                return len(rows)
+            done = store.write(work)
+            packed += done
+            if done == 0:
+                break
+    db = store._connect()
+    try:
+        db.execute("VACUUM")
+    finally:
+        db.close()
+    return packed
+
+
 # ----------------------------------------------------------------------------- the web pages
 
 FRONT_PAGE = """<!doctype html><html lang="en"><meta charset="utf-8">
@@ -663,6 +735,55 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(413, "too_big", "That is too big.")
         self.drained = True
         return self.rfile.read(int(length))
+
+    def sent_json(self, limit):
+        """The body of a Look or a backup: as it was sent, or gzipped on the way (Content-Encoding: gzip). No more than limit either way."""
+        raw = self.body(limit)
+        encoding = (self.headers.get("Content-Encoding") or "identity").strip().lower()
+        if encoding == "identity":
+            return raw
+        if encoding != "gzip":
+            raise Refused(415, "encoding", "Send it as it is, or gzipped.")
+        return unpack(raw, limit)
+
+    def takes_gzip(self):
+        """Whether the caller said it reads gzip. Android always does; urllib, curl and browsers' fetch() decide for themselves."""
+        for part in (self.headers.get("Accept-Encoding") or "").split(","):
+            name, _, params = part.partition(";")
+            if name.strip().lower() not in ("gzip", "*"):
+                continue
+            weight = params.strip().lower()
+            if weight.startswith("q="):
+                try:
+                    if float(weight[2:]) <= 0:
+                        continue
+                except ValueError:
+                    continue
+            return True
+        return False
+
+    def send_kept(self, blob, headers=()):
+        """A Look or a backup as it is kept: gzipped, as it is, to a caller that reads gzip; unpacked for one that does not."""
+        blob = bytes(blob)
+        headers = list(headers) + [("Vary", "Accept-Encoding")]
+        if blob[:2] == GZIP_MAGIC and self.takes_gzip():
+            self.send(200, blob, headers=headers + [("Content-Encoding", "gzip")])
+        else:
+            self.send(200, kept(blob), headers=headers)
+
+    def has(self, tag):
+        """Whether the caller already has what tag names: it said so in If-None-Match."""
+        asked = self.headers.get("If-None-Match") or ""
+        return any(one.strip() in (tag, "W/" + tag, "*") for one in asked.split(",")) if asked else False
+
+    def not_modified(self, tag):
+        """304: what the caller has is still what there is. No body, so nothing about one."""
+        self.drain()
+        self.send_response(304)
+        self.send_header("ETag", tag)
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
 
     def json_body(self):
         raw = self.body(MAX_JSON_BODY)
@@ -853,7 +974,7 @@ class Handler(BaseHTTPRequestHandler):
     def put_backup(self):
         account = self.account()
         self.limit("backup", 60, 3600, key=str(account["id"]))
-        raw = self.body(MAX_BACKUP_BODY)
+        raw = self.sent_json(MAX_BACKUP_BODY)
         try:
             value = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
@@ -864,7 +985,7 @@ class Handler(BaseHTTPRequestHandler):
         self.server.store.write(lambda db: db.execute(
             "INSERT INTO backups(account_id, body, saved_at) VALUES (?,?,?) "
             "ON CONFLICT(account_id) DO UPDATE SET body=excluded.body, saved_at=excluded.saved_at",
-            (account["id"], raw, saved)))
+            (account["id"], pack(raw), saved)))
         self.answer(200, {"savedAt": saved})
 
     def get_backup(self):
@@ -872,7 +993,7 @@ class Handler(BaseHTTPRequestHandler):
         rows = self.server.store.read("SELECT body, saved_at FROM backups WHERE account_id=?", (account["id"],))
         if not rows:
             raise Refused(404, "no_backup", "There is no backup in this account.")
-        self.send(200, bytes(rows[0]["body"]), headers=[("X-Zenith-Saved-At", str(rows[0]["saved_at"]))])
+        self.send_kept(rows[0]["body"], headers=[("X-Zenith-Saved-At", str(rows[0]["saved_at"]))])
 
     def delete_backup(self):
         account = self.account()
@@ -910,7 +1031,7 @@ class Handler(BaseHTTPRequestHandler):
     def share_look(self):
         account = self.account()
         self.limit("look-share", 30, 3600, key=str(account["id"]))
-        raw = self.body(MAX_LOOK_BODY)
+        raw = self.sent_json(MAX_LOOK_BODY)
         try:
             value = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
@@ -923,7 +1044,7 @@ class Handler(BaseHTTPRequestHandler):
         def work(db):
             code = new_look_code(db)
             db.execute("INSERT INTO looks(code, account_id, name, body, created) VALUES (?,?,?,?,?)",
-                       (code, account["id"], name, raw, now_ms()))
+                       (code, account["id"], name, pack(raw), now_ms()))
             # An account keeps its newest Looks; the oldest give way, except the featured ones.
             # Two shared in the same millisecond are told apart by the order they came in, so the
             # one just shared is never the one to go.
@@ -943,12 +1064,47 @@ class Handler(BaseHTTPRequestHandler):
         rows = self.server.store.read("SELECT body FROM looks WHERE code=?", (code,))
         if not rows:
             raise Refused(404, "no_look", "Nobody has shared a Look with that code.")
-        self.send(200, bytes(rows[0]["body"]))
+        self.send_kept(rows[0]["body"])
 
     def featured_looks(self):
         self.limit("look-get", 60, 60)
-        rows = self.server.store.read("SELECT code, name FROM looks WHERE featured=1 ORDER BY created DESC, rowid DESC LIMIT ?", (MAX_FEATURED,))
-        self.answer(200, {"looks": [{"code": row["code"], "name": row["name"]} for row in rows]})
+        if self.query("full") != "1":
+            # The list alone, as older apps ask for it: they open each Look by its code after.
+            rows = self.server.store.read("SELECT code, name FROM looks WHERE featured=1 ORDER BY created DESC, rowid DESC LIMIT ?", (MAX_FEATURED,))
+            self.answer(200, {"looks": [{"code": row["code"], "name": row["name"]} for row in rows]})
+            return
+        # The shelf whole: each Look inside, so a phone asks once instead of once a Look. A Look
+        # never changes under its code, so the codes and names say all there is: the tag is made
+        # from them, and a phone that has that shelf already is told so, with nothing sent.
+        rows = self.server.store.read("SELECT code, name, body FROM looks WHERE featured=1 ORDER BY created DESC, rowid DESC LIMIT ?", (FEATURED_WHOLE,))
+        shape = json.dumps([1, FEATURED_WHOLE, MAX_FEATURED_ANSWER, [[row["code"], row["name"]] for row in rows]])
+        tag = '"%s"' % hashlib.sha256(shape.encode("utf-8")).hexdigest()[:24]
+        if self.has(tag):
+            self.not_modified(tag)
+            return
+        shelf = self.server.shelf
+        if shelf is None or shelf[0] != tag:
+            parts, room = [], MAX_FEATURED_ANSWER
+            for row in rows:
+                named = {"code": row["code"], "name": row["name"]}
+                look = kept(row["body"])
+                try:
+                    whole = isinstance(json.loads(look.decode("utf-8")), dict) and len(look) <= room
+                except (ValueError, UnicodeDecodeError):
+                    whole = False
+                if whole:
+                    room -= len(look)
+                    parts.append(json.dumps(named, separators=(",", ":"))[:-1] + ',"look":' + look.decode("utf-8") + "}")
+                else:
+                    parts.append(json.dumps(named, separators=(",", ":")))
+            plain = ('{"looks":[' + ",".join(parts) + "]}").encode("utf-8")
+            # Made once for each shelf, not once for each phone that asks.
+            shelf = self.server.shelf = (tag, plain, gzip.compress(plain, compresslevel=9, mtime=0))
+        headers = [("ETag", tag), ("Vary", "Accept-Encoding")]
+        if self.takes_gzip():
+            self.send(200, shelf[2], headers=headers + [("Content-Encoding", "gzip")])
+        else:
+            self.send(200, shelf[1], headers=headers)
 
     def delete_look(self):
         account = self.account()
@@ -993,6 +1149,8 @@ class Server(ThreadingHTTPServer):
         self.trust_proxy = address[0] in ("127.0.0.1", "::1", "localhost") if trust_proxy is None else trust_proxy
         self.max_referrals = max_referrals
         self.privacy_url = privacy_url
+        # The Featured shelf as last sent, (tag, plain, gzipped): see Handler.featured_looks.
+        self.shelf = None
 
 
 def from_environment():
@@ -1010,7 +1168,7 @@ def from_environment():
 
 # ----------------------------------------------------------------------------- trying it out
 
-def call(base, method, path, body=None, token=None, raw=None):
+def call(base, method, path, body=None, token=None, raw=None, headers=None):
     """One request, for the checks below. Returns (status, parsed JSON or bytes, headers)."""
     data = raw if raw is not None else (json.dumps(body).encode("utf-8") if body is not None else None)
     request = urllib.request.Request(base.rstrip("/") + path, data=data, method=method)
@@ -1019,6 +1177,8 @@ def call(base, method, path, body=None, token=None, raw=None):
         request.add_header("Content-Type", "application/json")
     if token:
         request.add_header("Authorization", "Bearer " + token)
+    for name, value in (headers or {}).items():
+        request.add_header(name, value)
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
             status, payload, headers = response.status, response.read(), response.headers
@@ -1098,8 +1258,21 @@ def check(base):
     expect("a code nobody has opens nothing", call(base, "GET", "/v1/look?code=ZZZZZZ")[0], 404)
     status, featured, _ = call(base, "GET", "/v1/looks/featured")
     expect("the featured Looks can be listed", (status, isinstance(featured, dict) and isinstance(featured.get("looks"), list)), (200, True))
+    status, shelf, headers = call(base, "GET", "/v1/looks/featured?full=1")
+    tag = headers.get("ETag") or ""
+    expect("the featured shelf comes whole, with a tag", (status, isinstance(shelf, dict) and isinstance(shelf.get("looks"), list), tag.startswith('"')), (200, True, True))
+    expect("and is not sent again while it is the same", call(base, "GET", "/v1/looks/featured?full=1", headers={"If-None-Match": tag})[0], 304)
     expect("a shared Look can be taken back", call(base, "DELETE", "/v1/look?code=" + (look_code_given or ""), token=token)[0], 204)
     expect("and is gone", call(base, "GET", "/v1/look?code=" + (look_code_given or ""))[0], 404)
+    status, shared, _ = call(base, "POST", "/v1/looks", token=token, raw=gzip.compress(json.dumps(look).encode("utf-8")), headers={"Content-Encoding": "gzip"})
+    expect("a Look can be sent gzipped", status, 201)
+    gzipped_code = shared.get("code") if isinstance(shared, dict) else ""
+    status, raw_answer, headers = call(base, "GET", "/v1/look?code=" + (gzipped_code or ""), headers={"Accept-Encoding": "gzip"})
+    opened = None
+    if status == 200 and headers.get("Content-Encoding") == "gzip" and isinstance(raw_answer, bytes):
+        opened = json.loads(gzip.decompress(raw_answer).decode("utf-8"))
+    expect("and comes back gzipped to a phone that reads gzip, as it went", opened, look)
+    call(base, "DELETE", "/v1/look?code=" + (gzipped_code or ""), token=token)
 
     expect("signing out ends that sign-in", call(base, "DELETE", "/v1/session", token=signed.get("token") if isinstance(signed, dict) else None)[0], 204)
     expect("deleting needs the password", call(base, "DELETE", "/v1/account", {"password": "wrong-" + password}, token=token)[0], 401)
@@ -1139,6 +1312,17 @@ def main(arguments):
             "UPDATE looks SET featured=? WHERE code=?", (1 if arguments[0] == "--feature" else 0, code)).rowcount)
         print("%s %s" % ("featured" if arguments[0] == "--feature" else "unfeatured", code) if changed else "no Look has the code %r" % arguments[1])
         return 0 if changed else 1
+    if arguments == ["--compact"]:
+        path = os.environ.get("ZENITH_DB", "zenith.db")
+        if not os.path.exists(path):
+            print("no database at %s" % path)
+            return 1
+        store = Store(path)
+        before = os.path.getsize(path)
+        packed = compact(store)
+        print("gzipped %d Looks and backups kept from before; the database went from %d KB to %d KB" % (
+            packed, before // 1024, os.path.getsize(path) // 1024))
+        return 0
     if arguments:
         print(__doc__)
         return 2

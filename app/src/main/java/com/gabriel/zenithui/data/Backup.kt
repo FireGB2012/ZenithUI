@@ -20,8 +20,13 @@ object Backup {
         return "zenith-backup-$stamp.json"
     }
 
-    /** The whole config as a backup's text: see [ZenithConfig], whose JSON a backup is. */
-    fun encode(config: ZenithConfig): String = config.toJson(savedAt = System.currentTimeMillis()).toString(2)
+    /**
+     * The whole config as a backup's text: see [ZenithConfig], whose JSON a backup is. A file is
+     * laid out for a person to read; the copy sent to the account ([readable] false) is only ever
+     * read by Zenith, and the spaces would be a good part of it.
+     */
+    fun encode(config: ZenithConfig, readable: Boolean = true): String =
+        config.toJson(savedAt = System.currentTimeMillis()).let { if (readable) it.toString(2) else it.toString() }
 
     /** Reads a backup, or returns null if the file is not one. */
     fun decode(text: String): ZenithConfig? = ZenithConfig.parse(text)

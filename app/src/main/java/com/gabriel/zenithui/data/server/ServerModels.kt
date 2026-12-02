@@ -1,5 +1,7 @@
 package com.gabriel.zenithui.data.server
 
+import com.gabriel.zenithui.data.Looks
+import com.gabriel.zenithui.data.connect.ConnectCodes
 import org.json.JSONObject
 
 /** A Zenith account, as the server describes it. */
@@ -51,6 +53,52 @@ data class CloudBackup(val text: String, val savedAt: Long)
 data class SharedLook(val code: String, val name: String) {
     /** How the code is written for people: LOOK- and the six characters. */
     val shown: String get() = "LOOK-$code"
+}
+
+/**
+ * A Look on Connect's Featured shelf: its code, its name, and the Look itself as JSON, as the
+ * server sent it. [look] is null when the server named it by its code alone (one from before the
+ * shelf came whole, or a Look too big to fit): it is opened by its code. A stranger's either way,
+ * read through Looks.fromElsewhere before it is shown.
+ */
+data class FeaturedLook(val code: String, val name: String, val look: String?) {
+    companion object {
+        /** The most read of one list: more than Connect's shelf shows. */
+        const val MOST = 24
+
+        /**
+         * The Featured Looks as the server writes them, `{"looks":[{"code","name","look"?}]}`: only
+         * real codes, each once, under names that are one line, and no more than [MOST].
+         */
+        fun listFrom(o: JSONObject): List<FeaturedLook> {
+            val list = o.getJSONArray("looks")
+            return (0 until minOf(list.length(), MOST)).mapNotNull { i ->
+                val one = list.optJSONObject(i) ?: return@mapNotNull null
+                val code = one.optString("code").takeIf { code -> code.length == 6 && code.all { it in ConnectCodes.ALPHABET } }
+                    ?: return@mapNotNull null
+                FeaturedLook(code, Looks.cleanName(one.optString("name", "A Look")), one.optJSONObject("look")?.toString())
+            }.distinctBy { it.code }
+        }
+    }
+}
+
+/** What the server said of its Featured shelf, asked with the tag of the one this phone holds. */
+sealed interface Shelf {
+    /** The same as the shelf this phone holds: nothing else was sent. */
+    data object Same : Shelf
+
+    /** The shelf as it is now, and the tag that names it: null from a server that gives none. */
+    data class Fresh(val tag: String?, val looks: List<FeaturedLook>) : Shelf
+
+    companion object {
+        /**
+         * [value] as a tag (an HTTP entity tag) that can be sent back as it came, or null. Anything
+         * else is not kept: sent back, it could break the request it went in.
+         */
+        fun tagOf(value: String?): String? = value?.trim()?.takeIf { TAG.matches(it) }
+
+        private val TAG = Regex("(W/)?\"[\\x21\\x23-\\x7E]{1,100}\"")
+    }
 }
 
 /** What came of asking the server for something. */

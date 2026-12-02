@@ -27,7 +27,9 @@ real thing and talks to it over HTTP. `make_prompt.py` writes `PROMPT-FOR-SERVER
 message for the other AI, with the program inside it and its checksum.
 
 Everything is JSON under `/v1`. A refusal is `{"error": "<word>", "message": "<sentence>"}`.
-A signed-in request carries `Authorization: Bearer <token>`.
+A signed-in request carries `Authorization: Bearer <token>`. Since 2026-12-02 backups and Looks
+are kept gzipped and may go both ways gzipped, and Connect's Featured shelf comes whole in one
+answer: see `2026-12-02-lean-connect-server-design.md`.
 
 | Route | Does | Answers |
 | --- | --- | --- |

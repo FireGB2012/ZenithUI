@@ -128,6 +128,9 @@ class ZenithViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Zenith's server, if this build has one; a test build may reach one on the test PC. */
     private val server = ZenithServer(ServerConfig.url, allowPlainHttp = BuildConfig.DEBUG)
+
+    /** Zenith Connect's Featured shelf, kept in the cache folder so asking again costs next to nothing. */
+    private val featured = com.gabriel.zenithui.data.server.FeaturedShelf(server, java.io.File(application.cacheDir, "connect-featured.json"))
     private val accounts = AccountStore(application)
 
     /** This phone's sign-in to a Zenith account, or null. Always null in a build with no server. */
@@ -779,7 +782,7 @@ class ZenithViewModel(application: Application) : AndroidViewModel(application) 
      */
     suspend fun backUpToAccount(): String? = seenThrough {
         val signed = accounts.signed.value ?: return@seenThrough SIGN_IN_FIRST
-        when (val reply = server.saveBackup(signed.token, Backup.encode(store.config().copy(settings = AccountRules.forAccount(settings.value))))) {
+        when (val reply = server.saveBackup(signed.token, Backup.encode(store.config().copy(settings = AccountRules.forAccount(settings.value)), readable = false))) {
             is Reply.Ok -> {
                 accounts.update(signed.account.copy(backupAt = reply.value))
                 null
@@ -1064,7 +1067,7 @@ class ZenithViewModel(application: Application) : AndroidViewModel(application) 
     suspend fun openLookCode(code: String): String? = seenThrough {
         val cleaned = code.uppercase().filter { it.isLetterOrDigit() }.removePrefix("LOOK")
         if (cleaned.length != 6) return@seenThrough "A Look's code is LOOK- and six letters and numbers."
-        when (val reply = server.openLook(cleaned)) {
+        when (val reply = sharedLook(cleaned)) {
             is Reply.Ok -> {
                 val look = strangersLook(reply.value) ?: return@seenThrough "That code is for something that is not a Look."
                 applyLook(look, fromElsewhere = true)
@@ -1079,13 +1082,33 @@ class ZenithViewModel(application: Application) : AndroidViewModel(application) 
         (server.featuredLooks() as? Reply.Ok)?.value.orEmpty()
 
     /**
+     * Zenith Connect's Featured shelf: each Look the server's keeper features, with the Look it
+     * is, read as a stranger's (see [strangersLook]). Null when the server could not be reached, or
+     * this build has none; none when it answered no and nothing is kept on the phone.
+     */
+    suspend fun featuredShelf(): List<Pair<com.gabriel.zenithui.data.server.SharedLook, com.gabriel.zenithui.data.Look>>? {
+        if (!server.isSetUp) return null
+        return when (val reply = featured.load()) {
+            is Reply.Ok -> reply.value.mapNotNull { one ->
+                val look = one.look?.let(::strangersLook) ?: return@mapNotNull null
+                com.gabriel.zenithui.data.server.SharedLook(one.code, one.name) to look
+            }
+            is Reply.Refused -> emptyList()
+            is Reply.Unreachable -> null
+        }
+    }
+
+    /** A shared Look's JSON by its code: from the Featured shelf on this phone when it is on it, else from the server. */
+    private suspend fun sharedLook(code: String): Reply<String> = featured.look(code)?.let { Reply.Ok(it) } ?: server.openLook(code)
+
+    /**
      * A Look somebody shared, by its code, without putting it on: Zenith Connect shows it first.
      * Needs no account. Answers with the Look, or with why not.
      */
     suspend fun lookByCode(code: String): Pair<com.gabriel.zenithui.data.Look?, String?> {
         val cleaned = code.uppercase().filter { it.isLetterOrDigit() }.removePrefix("LOOK")
         if (cleaned.length != 6) return null to "A Look's code is LOOK- and six letters and numbers."
-        return when (val reply = server.openLook(cleaned)) {
+        return when (val reply = sharedLook(cleaned)) {
             is Reply.Ok -> {
                 val look = strangersLook(reply.value)
                 if (look == null) null to "That code is for something that is not a Look." else look to null
@@ -1104,9 +1127,6 @@ class ZenithViewModel(application: Application) : AndroidViewModel(application) 
         val installed = repository.apps.value.mapTo(HashSet()) { it.key }.takeIf { it.isNotEmpty() }
         return runCatching { com.gabriel.zenithui.data.Looks.fromElsewhere(look, installed) }.getOrNull()
     }
-
-    /** Whether Zenith's server answers now; null for a build that has none. */
-    suspend fun serverUp(): Boolean? = if (!server.isSetUp) null else server.health() is Reply.Ok
 
     // ---------------------------------------------------------------- Zenith Connect
 

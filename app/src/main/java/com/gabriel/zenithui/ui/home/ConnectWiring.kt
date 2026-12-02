@@ -49,8 +49,7 @@ internal fun connectBridge(
                 viewModel.wearFromConnect(name, wearing.settings, wearing.layout, lookId, wearing.fromElsewhere)
             },
             takeOff = viewModel::takeOffConnect,
-            serverUp = viewModel::serverUp,
-            featured = viewModel::featuredLooks,
+            featured = viewModel::featuredShelf,
             lookByCode = viewModel::lookByCode,
             saveLook = viewModel::saveLook,
             shareLook = { id -> viewModel.shareLook(id) },

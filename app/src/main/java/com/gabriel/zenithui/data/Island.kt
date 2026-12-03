@@ -32,6 +32,13 @@ data class IslandSettings(
     val hideSideways: Boolean = true,
     /** A little wider or taller, or nudged from the camera: see [NotchFit]. */
     val fit: NotchFit = NotchFit(),
+    /** The camera's own black, or dark glass lit at its edge: see [NotchStyle]. */
+    val style: NotchStyle = NotchStyle.BLACK,
+    /**
+     * On a phone whose status bar keeps the taps on the Notch for itself, a small drop hanging from
+     * it, below the status bar, to tap instead (see IslandGeometry.drop); off, there is none.
+     */
+    val drop: Boolean = true,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         val d = IslandSettings()
@@ -49,6 +56,9 @@ data class IslandSettings(
         if (fit.height != d.fit.height) put("fitHeight", fit.height.toDouble())
         if (fit.x != d.fit.x) put("fitX", fit.x.toDouble())
         if (fit.y != d.fit.y) put("fitY", fit.y.toDouble())
+        // A key of its own: an early island had a "style" ("glow") that meant something else.
+        if (style != d.style) put("look", style.id)
+        if (drop != d.drop) put("drop", drop)
     }
 
     companion object {
@@ -73,6 +83,8 @@ data class IslandSettings(
                     x = o.optDouble("fitX", 0.0).toFloat(),
                     y = o.optDouble("fitY", 0.0).toFloat(),
                 ),
+                style = NotchStyle.of(o.opt("look") as? String),
+                drop = o.optBoolean("drop", d.drop),
             )
         }
     }
@@ -98,8 +110,47 @@ enum class IslandKind {
     /** Nothing going on: the small pill at rest, with the battery and the status icons. */
     IDLE;
 
-    /** Whether a tap opens it into a card: the ones with more to them than fits round the camera. */
-    val opens: Boolean get() = this == MUSIC || this == LIVE || this == NOTIFICATION
+    /**
+     * The card a tap opens it into. Every Notch opens, so a tap always does something: music, a
+     * running clock and a notification into their own; the pill at rest, the charger and the ringer
+     * into the status card, with the battery, the flashlight and the ringer.
+     */
+    val card: NotchCard get() = when (this) {
+        MUSIC -> NotchCard.MUSIC
+        LIVE -> NotchCard.LIVE
+        NOTIFICATION -> NotchCard.READ
+        RINGER, PLUGGED, IDLE -> NotchCard.STATUS
+    }
+}
+
+/** The cards the Notch opens into. */
+enum class NotchCard {
+    /** The song, how far through it is, and back, play and next. */
+    MUSIC,
+
+    /** Whose running clock it is, and the time, large. */
+    LIVE,
+
+    /** A notification, to read. */
+    READ,
+
+    /** The battery, the flashlight and the ringer. */
+    STATUS,
+}
+
+/**
+ * How the Notch is drawn. [BLACK] is the camera's own black, which the camera disappears into, as
+ * an iPhone's island is; [GLASS] is dark glass, as Zenith's panes are made: a flat face the app
+ * shows faintly through, the theme's light on its edge, and a dark well round the lens.
+ */
+enum class NotchStyle(val id: String) {
+    BLACK("black"),
+    GLASS("glass");
+
+    companion object {
+        /** The style saved as [id]; black for none, or one this Zenith does not know. */
+        fun of(id: String?): NotchStyle = entries.firstOrNull { it.id == id } ?: BLACK
+    }
 }
 
 /**
@@ -262,6 +313,43 @@ object IslandRules {
         charging -> BatteryLook.CHARGING
         level <= LOW_BATTERY -> BatteryLook.LOW
         else -> BatteryLook.NORMAL
+    }
+
+    /**
+     * The ringer after [mode] ("ring", "vibrate" or "silent"), for the status card's button: ring to
+     * vibrate and back. Android lets an app into or out of silent only with Do Not Disturb access
+     * ([canSilence]); without it, from silent there is no next (Android's volume panel opens instead).
+     */
+    fun nextRinger(mode: String, canSilence: Boolean): String? = when (mode) {
+        "vibrate" -> if (canSilence) "silent" else "ring"
+        "silent" -> if (canSilence) "ring" else null
+        else -> "vibrate"
+    }
+
+    /**
+     * What the battery is doing, in a few words under its level on the status card: charging and how
+     * long it has to go when Android knows ([fullIn], in ms, below 0 when it does not), charged,
+     * battery saver, low, or simply on battery. [charging] is the charger being in.
+     */
+    fun batteryWords(level: Int, charging: Boolean, fullIn: Long, saver: Boolean): String = when {
+        charging && level >= 100 -> "Charged"
+        charging && fullIn > 0L -> "Charging · full in ${duration(fullIn)}"
+        charging -> "Charging"
+        saver -> "Battery saver on"
+        level <= LOW_BATTERY -> "Low battery"
+        else -> "On battery"
+    }
+
+    /** "1 h 5 min", "2 h" or "26 min": never sooner than it will be, so a part minute counts as one. */
+    private fun duration(ms: Long): String {
+        val minutes = ((ms + 59_999L) / 60_000L).coerceAtLeast(1L)
+        val h = minutes / 60
+        val m = minutes % 60
+        return when {
+            h == 0L -> "$m min"
+            m == 0L -> "$h h"
+            else -> "$h h $m min"
+        }
     }
 
     /** Moments kept: the ones still showing, and no more than a handful. */

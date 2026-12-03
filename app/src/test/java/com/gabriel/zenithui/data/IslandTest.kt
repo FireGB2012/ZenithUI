@@ -85,9 +85,38 @@ class IslandTest {
     }
 
     @Test
-    fun `only music, running clocks and notifications open into a card`() {
-        assertTrue(IslandKind.MUSIC.opens && IslandKind.LIVE.opens && IslandKind.NOTIFICATION.opens)
-        assertFalse(IslandKind.RINGER.opens || IslandKind.PLUGGED.opens || IslandKind.IDLE.opens)
+    fun `every Notch opens, music, clocks and notifications into their own cards and the rest into the status card`() {
+        assertEquals(NotchCard.MUSIC, IslandKind.MUSIC.card)
+        assertEquals(NotchCard.LIVE, IslandKind.LIVE.card)
+        assertEquals(NotchCard.READ, IslandKind.NOTIFICATION.card)
+        for (kind in listOf(IslandKind.IDLE, IslandKind.PLUGGED, IslandKind.RINGER)) assertEquals(NotchCard.STATUS, kind.card)
+    }
+
+    @Test
+    fun `the ringer goes from ring to vibrate and back, and in or out of silent only where Android allows it`() {
+        assertEquals("vibrate", IslandRules.nextRinger("ring", canSilence = false))
+        assertEquals("ring", IslandRules.nextRinger("vibrate", canSilence = false))
+        // Out of silent takes Do Not Disturb access: without it there is no next, and Android's panel opens.
+        assertNull(IslandRules.nextRinger("silent", canSilence = false))
+        assertEquals("silent", IslandRules.nextRinger("vibrate", canSilence = true))
+        assertEquals("ring", IslandRules.nextRinger("silent", canSilence = true))
+        assertEquals("vibrate", IslandRules.nextRinger("anything", canSilence = false))
+    }
+
+    @Test
+    fun `the status card says what the battery is doing, and how long it has to go when Android knows`() {
+        val minute = 60_000L
+        assertEquals("Charging · full in 1 h 5 min", IslandRules.batteryWords(64, charging = true, fullIn = 65 * minute, saver = false))
+        assertEquals("Charging · full in 2 h", IslandRules.batteryWords(40, true, 120 * minute, false))
+        // Never sooner than it will be: a part minute still to go is a minute still to go.
+        assertEquals("Charging · full in 26 min", IslandRules.batteryWords(80, true, 25 * minute + 1, false))
+        assertEquals("Charging · full in 1 min", IslandRules.batteryWords(99, true, 1_000L, false))
+        assertEquals("Charging", IslandRules.batteryWords(40, true, -1L, false))
+        assertEquals("Charged", IslandRules.batteryWords(100, true, -1L, false))
+        assertEquals("Battery saver on", IslandRules.batteryWords(40, false, -1L, saver = true))
+        assertEquals("Low battery", IslandRules.batteryWords(IslandRules.LOW_BATTERY, false, -1L, false))
+        // Off the charger, as most of the time: nothing is wrong, so nothing that sounds it.
+        assertEquals("On battery", IslandRules.batteryWords(64, false, -1L, false))
     }
 
     @Test
@@ -139,6 +168,29 @@ class IslandTest {
         assertEquals(NotchFit(width = 1.13f, x = 3f), NotchFit.of(1.1312f, 1f, 2.6f, 0.2f))
         // Not a number is the default, not the smallest it can be.
         assertEquals(NotchFit(), NotchFit.of(Float.NaN, Float.NaN, Float.NaN, Float.NaN))
+    }
+
+    @Test
+    fun `the glass Notch is saved under a key of its own, and anything else reads as black`() {
+        assertEquals(NotchStyle.BLACK, IslandSettings().style)
+        assertEquals(0, IslandSettings().toJson().length())
+        val glass = IslandSettings(on = true, style = NotchStyle.GLASS)
+        assertEquals("glass", glass.toJson().getString("look"))
+        assertEquals(glass, IslandSettings.fromJson(glass.toJson()))
+        // An early island's own "style" is never read as a look, and a look this Zenith does not know is black.
+        assertEquals(NotchStyle.BLACK, IslandSettings.fromJson(JSONObject("""{"style":"glass"}""")).style)
+        assertEquals(NotchStyle.BLACK, IslandSettings.fromJson(JSONObject("""{"look":"chrome"}""")).style)
+        assertEquals(NotchStyle.BLACK, IslandSettings.fromJson(JSONObject("""{"look":7}""")).style)
+    }
+
+    @Test
+    fun `the drop to tap is there unless it was turned off, and only that is saved`() {
+        assertTrue(IslandSettings().drop)
+        assertEquals(0, IslandSettings().toJson().length())
+        val off = IslandSettings(on = true, drop = false)
+        assertFalse(off.toJson().getBoolean("drop"))
+        assertEquals(off, IslandSettings.fromJson(off.toJson()))
+        assertTrue(IslandSettings.fromJson(JSONObject("""{"on":true}""")).drop)
     }
 
     @Test

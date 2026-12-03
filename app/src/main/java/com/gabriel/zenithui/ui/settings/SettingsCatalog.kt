@@ -116,6 +116,8 @@ object SettingsCatalog {
 
         SettingsEntry("plus", SettingsPage.Plus, "Zenith Plus", "subscribe subscription buy trial lifetime purchase"),
         SettingsEntry("island", SettingsPage.Island, "Zenith Notch", "notch dynamic island pill camera over apps overlay plus"),
+        SettingsEntry("islandStyle", SettingsPage.Island, "Notch style", "notch island style look black liquid glass dark see through rim light"),
+        SettingsEntry("islandDrop", SettingsPage.Island, "Drop to tap", "notch island drop tap reach touch status bar easier open"),
         SettingsEntry("islandShows", SettingsPage.Island, "What it shows", "notch island music calls timers charger notifications ringer silent"),
         SettingsEntry("islandAlways", SettingsPage.Island, "The pill at rest", "notch island pill camera rest idle always percent status do not disturb silent"),
         SettingsEntry("islandFit", SettingsPage.Island, "Size and position", "notch island size width height position move left right up down nudge offset bigger smaller reset camera"),

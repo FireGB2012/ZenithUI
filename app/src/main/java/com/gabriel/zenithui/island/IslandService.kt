@@ -12,6 +12,7 @@ import android.graphics.PixelFormat
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -24,6 +25,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,6 +47,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.gabriel.zenithui.data.ConfigRepository
+import com.gabriel.zenithui.data.Torch
 import com.gabriel.zenithui.data.IslandKind
 import com.gabriel.zenithui.data.IslandMoment
 import com.gabriel.zenithui.data.IslandRules
@@ -67,6 +70,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * The island over other apps (Zenith Plus): a small window round the camera, drawn over whatever
@@ -88,6 +92,11 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var window: WindowManager? = null
     private var pill: ComposeView? = null
     private var card: ComposeView? = null
+    /** The drop's own window, under the status bar, on a phone whose status bar keeps the Notch's taps. */
+    private var drop: ComposeView? = null
+
+    /** How the Notch moves, shared by its windows, so what is drawn half in one and half in another is one shape. */
+    private val motion = NotchMotion()
 
     private val moments = MutableStateFlow<List<IslandMoment>>(emptyList())
     private val level = MutableStateFlow(0)
@@ -99,6 +108,11 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private val sideways = MutableStateFlow(false)
     private val geometry = MutableStateFlow(IslandGeometry.typical())
     private val expanded = MutableStateFlow(false)
+    /** For the status card: how long to full on the charger (-1: not known), and battery saver. */
+    private val fullIn = MutableStateFlow(-1L)
+    private val saver = MutableStateFlow(false)
+    /** Whether the drop hangs from the Notch now, for a finger to open it. */
+    private val hangs = MutableStateFlow(false)
 
     /** What both windows draw. */
     private val shown = MutableStateFlow(IslandState(null))
@@ -125,6 +139,22 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         layoutInDisplayCutoutMode = cutoutMode()
     }
 
+    /** The drop's window: just under the status bar, as small as the drop and a little round it. */
+    private val dropParams = WindowManager.LayoutParams(
+        1,
+        1,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        title = "Zenith island drop"
+        layoutInDisplayCutoutMode = cutoutMode()
+    }
+
     private val battery = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
@@ -132,6 +162,11 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             val now = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
             level.value = percent
             charging.value = now
+            fullIn.value = if (now && Build.VERSION.SDK_INT >= 28) {
+                runCatching { getSystemService(BatteryManager::class.java)?.computeChargeTimeRemaining() }.getOrNull() ?: -1L
+            } else {
+                -1L
+            }
             // The charger going in is a moment; finding it already in, as this starts, is not.
             if (now && !plugged && !isInitialStickyBroadcast) add(IslandMoment(IslandKind.PLUGGED, System.currentTimeMillis(), level = percent))
             plugged = now
@@ -151,6 +186,13 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private val interruptions = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             quiet.value = quietNow()
+        }
+    }
+
+    /** Battery saver going on or off, for the status card. */
+    private val saving = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            saver.value = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
         }
     }
 
@@ -194,9 +236,13 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         }
         pill = view
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED
+        place(geometry.value)
 
         getSystemService(AudioManager::class.java)?.let { ringerMode.value = ringerWord(it.ringerMode) }
         quiet.value = quietNow()
+        saver.value = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+        Torch.watch(this)
+        registerReceiver(saving, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
         registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         registerReceiver(ringer, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION))
         registerReceiver(interruptions, IntentFilter(android.app.NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED))
@@ -212,6 +258,11 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             }
         }
         scope.launch { expanded.collect { open -> if (open) openCard() } }
+        // The drop takes taps while it hangs, and while it is still drawn, going: a window over other
+        // apps that takes none Android shows only 80% solid.
+        scope.launch {
+            combine(hangs, snapshotFlow { motion.drip > 0.001f }) { on, seen -> on || seen }.distinctUntilChanged().collect { on -> setDropTouchable(on) }
+        }
         scope.launch { follow() }
         // Made a little wider or nudged in Settings: it moves as the slider does, over every app.
         scope.launch {
@@ -237,7 +288,10 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
     /** Works out what the island shows, again whenever anything it shows changes, and as clocks tick. */
     private suspend fun follow() {
-        val resting = combine(charging, ringerMode, quiet) { plugged, mode, dnd -> Resting(plugged, IslandRules.status(mode, dnd)) }
+        val battery = combine(fullIn, saver) { full, saving -> full to saving }
+        val resting = combine(charging, ringerMode, quiet, Torch.on, battery) { plugged, mode, dnd, torch, (full, saving) ->
+            Resting(plugged, IslandRules.status(mode, dnd), torch, mode, full, saving)
+        }
         val flags = combine(fullScreen, sideways, expanded, level, resting) { full, turned, open, percent, rest -> Flags(full, turned, open, percent, rest) }
         combine(ConfigRepository.get(this).settings, NowPlaying.now, moments, NotificationDots.live, flags) { settings, music, list, live, f ->
             Inputs(settings, music, list, live, f)
@@ -250,7 +304,14 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         }
     }
 
-    private class Resting(val charging: Boolean, val status: List<com.gabriel.zenithui.data.NotchStatus>)
+    private class Resting(
+        val charging: Boolean,
+        val status: List<com.gabriel.zenithui.data.NotchStatus>,
+        val torch: Boolean,
+        val ringer: String,
+        val fullIn: Long,
+        val saver: Boolean,
+    )
     private class Flags(val full: Boolean, val turned: Boolean, val open: Boolean, val level: Int, val resting: Resting)
     private class Inputs(val settings: ZenithSettings, val music: Playing?, val moments: List<IslandMoment>, val live: Map<String, NotificationDots.Live>, val flags: Flags)
 
@@ -264,7 +325,7 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         val picked = if (hidden) null else IslandRules.pick(island, playing, clock != null, inputs.moments, now)
         val open = inputs.flags.open && !hidden
         val showing = if (open) held ?: picked else picked
-        if (inputs.flags.open && (hidden || showing?.first?.opens != true)) expanded.value = false
+        if (inputs.flags.open && (hidden || showing == null)) expanded.value = false
         val kind = showing?.first
         val moment = showing?.second
         val secondary = IslandRules.secondary(island, playing, clock != null, kind)
@@ -287,8 +348,16 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             appName = nameOf(from),
             secondary = secondary,
             secondaryIcon = if (secondary == IslandKind.LIVE) iconOf(clock?.packageName) else null,
+            torch = inputs.flags.resting.torch,
+            ringer = inputs.flags.resting.ringer,
+            fullIn = inputs.flags.resting.fullIn,
+            saver = inputs.flags.resting.saver,
         )
         visible.value = !hidden
+        // Where the status bar keeps the Notch's taps, a drop hangs from it while it has anything to
+        // open; not in full screen, where there is no status bar over it. It stays while a card is
+        // open, which grows out of it and folds back into it.
+        hangs.value = island.drop && geometry.value.drop != null && kind != null && !hidden && !inputs.flags.full
         // Touchable whenever it is in sight: Android lets a window over other apps that takes no
         // touches be only 80% solid, which shows the app through the black. It sits in the status
         // bar, which keeps the touches there, so this takes none from the app under it but a hair.
@@ -310,15 +379,33 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private fun Compact() {
         val state by shown.collectAsState()
         val shape by geometry.collectAsState()
-        val open by expanded.collectAsState()
         val seen by visible.collectAsState()
+        val hanging by hangs.collectAsState()
+        val settings by ConfigRepository.get(this).settings.collectAsState()
         IslandCompact(
             state = state,
             geometry = shape,
-            expanded = open,
-            onTap = ::expand,
+            motion = motion,
+            onTap = { expand() },
             onHold = { openWhatIsShown(state) },
-            skirt = if (state.kind?.opens == true && !open) SKIRT else 0.dp,
+            onBubble = { expand(secondary = true) },
+            style = settings.island.style,
+            drop = hanging,
+            visible = seen,
+        )
+    }
+
+    @Composable
+    private fun Drop() {
+        val shape by geometry.collectAsState()
+        val seen by visible.collectAsState()
+        val settings by ConfigRepository.get(this).settings.collectAsState()
+        IslandDrop(
+            geometry = shape,
+            motion = motion,
+            onTap = { expand() },
+            onHold = { openWhatIsShown(shown.value) },
+            style = settings.island.style,
             visible = seen,
         )
     }
@@ -328,12 +415,13 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         val state by shown.collectAsState()
         val shape by geometry.collectAsState()
         val open by expanded.collectAsState()
+        val settings by ConfigRepository.get(this).settings.collectAsState()
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
             IslandCard(
                 state = state,
                 geometry = shape,
+                motion = motion,
                 open = open,
-                from = shape.root,
                 actions = IslandActions(
                     close = { expanded.value = false },
                     openNotification = { openWhatIsShown(state) },
@@ -342,19 +430,27 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                     playPause = { NowPlaying.playPause() },
                     next = { NowPlaying.next() },
                     previous = { NowPlaying.previous() },
+                    torch = { Torch.toggle(this@IslandService) },
+                    sound = ::nextSound,
+                    battery = ::batteryPage,
                 ),
                 onClosed = ::closeCard,
+                style = settings.island.style,
+                // On screen: the card takes the Notch over from its own windows, in one frame.
+                onReady = { if (expanded.value) motion.covered = true },
             )
         }
     }
 
-    /** Opens the island into a card, for what it is showing, if that is one that opens. */
-    private fun expand() {
+    /**
+     * Opens the island into a card for what it is showing, or, [secondary], for what is in the bubble
+     * beside it. Everything it shows opens: at rest, the charger and the ringer, the status card.
+     */
+    private fun expand(secondary: Boolean = false) {
         val state = shown.value
-        val kind = state.kind ?: return
-        if (!kind.opens) return
-        held = kind to state.moment
-        pill?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        val kind = (if (secondary) state.secondary else state.kind) ?: return
+        held = kind to if (secondary) null else state.moment
+        (drop?.takeIf { hangs.value } ?: pill)?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
         expanded.value = true
     }
 
@@ -389,9 +485,46 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private fun closeCard() {
         if (expanded.value) return
         held = null
+        // The Notch's own windows draw it again, in the frame the card stops drawing it.
+        motion.covered = false
         val view = card ?: return
         card = null
-        runCatching { window?.removeViewImmediate(view) }
+        leaving = view
+        // Gone once they have drawn, so there is no frame with neither.
+        scope.launch {
+            delay(CARD_GONE_MS)
+            if (leaving === view) leaving = null
+            runCatching { window?.removeViewImmediate(view) }
+        }
+    }
+
+    /** The card's window on its way out: see [closeCard]. */
+    private var leaving: ComposeView? = null
+
+    /**
+     * The ringer on to the next, from the status card: ring to vibrate and back. Into or out of silent
+     * Android allows only with Do Not Disturb access, which Zenith does not ask for, so from silent,
+     * or to it, Android's own volume panel opens instead.
+     */
+    private fun nextSound() {
+        val audio = getSystemService(AudioManager::class.java) ?: return
+        val canSilence = getSystemService(android.app.NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
+        when (IslandRules.nextRinger(ringerMode.value, canSilence)) {
+            "silent" -> runCatching { audio.ringerMode = AudioManager.RINGER_MODE_SILENT }
+            "vibrate" -> runCatching { audio.ringerMode = AudioManager.RINGER_MODE_VIBRATE }
+            "ring" -> runCatching { audio.ringerMode = AudioManager.RINGER_MODE_NORMAL }
+            else -> {
+                expanded.value = false
+                val panel = if (Build.VERSION.SDK_INT >= 29) Intent(Settings.Panel.ACTION_VOLUME) else Intent(Settings.ACTION_SOUND_SETTINGS)
+                runCatching { startActivity(panel.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+        }
+    }
+
+    /** Android's own battery page, from the status card. */
+    private fun batteryPage() {
+        expanded.value = false
+        runCatching { startActivity(Intent(Intent.ACTION_POWER_USAGE_SUMMARY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     /** Opens the app behind what is shown: the notification's own place, the call, the music app. */
@@ -415,32 +548,70 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private fun measure() {
         val manager = window ?: return
         val density = resources.displayMetrics.density
-        val cutout = if (Build.VERSION.SDK_INT >= 30) {
-            manager.currentWindowMetrics.windowInsets.displayCutout
+        val metrics = if (Build.VERSION.SDK_INT >= 30) manager.currentWindowMetrics else null
+        val cutout = if (metrics != null) {
+            metrics.windowInsets.displayCutout
         } else {
             @Suppress("DEPRECATION")
             manager.defaultDisplay.cutout
         }
-        val width = if (Build.VERSION.SDK_INT >= 30) manager.currentWindowMetrics.bounds.width() else resources.displayMetrics.widthPixels
-        val bar = if (Build.VERSION.SDK_INT >= 30) {
-            manager.currentWindowMetrics.windowInsets.getInsets(android.view.WindowInsets.Type.statusBars()).top
+        val width = metrics?.bounds?.width() ?: resources.displayMetrics.widthPixels
+        val bar = if (metrics != null) {
+            metrics.windowInsets.getInsets(android.view.WindowInsets.Type.statusBars()).top
         } else {
             @Suppress("DiscouragedApi", "InternalInsetsDefinition")
             resources.getIdentifier("status_bar_height", "dimen", "android").takeIf { it != 0 }?.let(resources::getDimensionPixelSize) ?: 0
         }
-        val hole = cutout?.boundingRectTop?.takeIf { !it.isEmpty }
+        // The hole's own outline where Android gives one: the box round it can be looser than it.
+        val hole = cameraHole(cutout)
         val shape = IslandGeometry(
-            hole = ((hole?.let { minOf(it.width(), it.height()) } ?: 0) / density).dp,
-            holeX = ((hole?.exactCenterX() ?: (width / 2f)) / density).dp,
-            holeY = ((hole?.exactCenterY() ?: 0f) / density).dp,
+            hole = ((hole?.size ?: 0f) / density).dp,
+            holeX = ((hole?.x ?: (width / 2f)) / density).dp,
+            holeY = ((hole?.y ?: 0f) / density).dp,
             statusBar = (bar / density).dp,
             width = (width / density).dp,
             fit = ConfigRepository.get(this).settings.value.island.fit,
         )
         geometry.value = shape
-        pillParams.x = ((shape.centreX.value - shape.width.value / 2f) * density).toInt()
-        pillParams.y = (shape.top.value * density).toInt().coerceAtLeast(0)
+        place(shape)
+    }
+
+    /** Puts the Notch's windows where [shape] says: its own round the camera, and the drop's under the status bar, if it has one. */
+    private fun place(shape: IslandGeometry) {
+        val manager = window ?: return
+        val density = resources.displayMetrics.density
+        val shift = ((shape.centreX.value - shape.width.value / 2f) * density).roundToInt()
+        pillParams.x = shift
+        pillParams.y = shape.topPx(density).coerceAtLeast(0)
         pill?.let { runCatching { manager.updateViewLayout(it, pillParams) } }
+        val hanging = shape.drop
+        if (hanging == null || pill == null) {
+            drop?.let { runCatching { manager.removeViewImmediate(it) } }
+            drop = null
+            return
+        }
+        dropParams.x = shift
+        dropParams.y = shape.splitPx(density)
+        dropParams.width = hanging.windowWidthPx(density)
+        dropParams.height = hanging.windowHeightPx(shape, density)
+        val view = drop
+        if (view != null) {
+            runCatching { manager.updateViewLayout(view, dropParams) }
+        } else {
+            val made = compose { Drop() }
+            if (runCatching { manager.addView(made, dropParams) }.isSuccess) drop = made
+        }
+    }
+
+    private fun setDropTouchable(on: Boolean) {
+        val touchable = dropParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0
+        if (on == touchable) return
+        dropParams.flags = if (on) {
+            dropParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        } else {
+            dropParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        drop?.let { v -> runCatching { window?.updateViewLayout(v, dropParams) } }
     }
 
     private fun setTouchable(on: Boolean) {
@@ -532,20 +703,19 @@ class IslandService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         runCatching { unregisterReceiver(battery) }
         runCatching { unregisterReceiver(ringer) }
         runCatching { unregisterReceiver(interruptions) }
-        listOfNotNull(pill, card).forEach { v -> runCatching { window?.removeViewImmediate(v) } }
+        runCatching { unregisterReceiver(saving) }
+        listOfNotNull(pill, card, drop, leaving).forEach { v -> runCatching { window?.removeViewImmediate(v) } }
         pill = null
         card = null
+        drop = null
+        leaving = null
         scope.cancel()
         super.onDestroy()
     }
 
     companion object {
-        /**
-         * Room under the island that still takes a tap: the status bar sits over app windows and
-         * keeps the touches in it, so a finger on the island itself may never reach it (so on the
-         * Galaxy A55: a tap on the island went to the status bar, one just under it opened it).
-         */
-        private val SKIRT: Dp = 14.dp
+        /** How long the card's window stays, drawing nothing, after the Notch's own windows draw it again. */
+        private const val CARD_GONE_MS = 120L
 
         /** How much room the card's window has under the card's top. */
         private const val CARD_ROOM = 190f

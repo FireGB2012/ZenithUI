@@ -107,6 +107,14 @@ data class News(val version: String, val date: String, val title: String, val li
 object ConnectNews {
     val all: List<News> = listOf(
         News(
+            "4.2", "4 Dec 2026", "An easier Zenith Notch",
+            listOf(
+                "The Notch is far easier to tap: a small drop hangs just under the status bar, and a tap on it opens the Notch.",
+                "Every Notch opens something now. At rest it shows your battery, the flashlight and the ringer.",
+                "A Liquid Glass style for the Notch, in Settings, Zenith Notch.",
+            ),
+        ),
+        News(
             "4.1.2", "4 Dec 2026", "Connect on far less data",
             listOf(
                 "Zenith Connect opens with one small ask to Zenith's server and keeps the Featured shelf on your phone, so opening it again costs almost no data.",

@@ -107,6 +107,13 @@ data class News(val version: String, val date: String, val title: String, val li
 object ConnectNews {
     val all: List<News> = listOf(
         News(
+            "4.1.2", "4 Dec 2026", "Connect on far less data",
+            listOf(
+                "Zenith Connect opens with one small ask to Zenith's server and keeps the Featured shelf on your phone, so opening it again costs almost no data.",
+                "Sharing a Look and backing up your account send much smaller files.",
+            ),
+        ),
+        News(
             "4.1.1", "2 Dec 2026", "Fewer crashes",
             listOf(
                 "Choosing a font or a numbers font in Settings, Look no longer closes Zenith a moment later.",

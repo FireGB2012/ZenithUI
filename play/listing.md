@@ -205,6 +205,27 @@ Zenith 4.1.1: make your own coming home.
 - No more crash when you change the font
 ```
 
+For 4.1.2 (121), if 4.1 (119) or 4.1.1 (120) is already live: lean Connect + the crash fixes (249 characters).
+
+```
+Zenith 4.1.2: Connect on far less data.
+- Zenith Connect opens with one small ask and keeps its Featured shelf on your phone
+- Sharing and backing up Looks send much smaller files
+- No more crash when you change the font, and two rarer crashes fixed
+```
+
+If 4.0.2 (118) is still what people have, 4.1's text with both added (403 characters):
+
+```
+Zenith 4.1.2: make your own coming home.
+- Make your own unlock animation from Liquid, Pop, Rise, Rain, Spin, Flip, Zoom or Scatter
+- A new Zenith icon that fits every icon shape, themed icons too
+- Other apps' widgets are easier to find, and tablets keep their layout when turned
+- Smoother app drawer and page swipes in Lite
+- Zenith Connect uses far less data
+- No more crash when you change the font
+```
+
 The full description doesn't name Zenith Connect yet. It is at 3,968 of 4,000 characters, so a
 paragraph on Connect needs something else cut first.
 

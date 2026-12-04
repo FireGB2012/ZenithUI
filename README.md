@@ -731,7 +731,8 @@ the switch is off.
 ## The Zenith Notch
 
 **Zenith Notch** (Zenith Plus, Settings → Zenith Notch; the island in the code, `island/`) is the
-camera, stretched: black round the camera hole, drawn over every app. At rest it is a small pill
+camera, stretched: round the camera hole, drawn over every app, in the camera's own black or in
+dark glass (**Style**, below). At rest it is a small pill
 round the camera with the battery, its percentage in it as an iPhone draws it (green on the
 charger, red at 20% and under), and a status icon or two on the other side: a moon for Do Not
 Disturb, a struck-through bell for silent, vibrate (`IslandRules.status`). With **The pill at
@@ -751,11 +752,42 @@ nothing over it:
 
 A moment outranks a running clock, which outranks music (`IslandRules`); what else is going on
 splits off into a small bubble beside it. An opened card drops below the status bar, joined to the
-island by a short neck so the two read as one shape of black, and folds back into the camera at a
-tap anywhere else.
+island by a short neck so the two read as one shape, and folds back into the camera at a tap
+anywhere else.
 
-All of it is measured from the phone: the camera's size and place from the display cutout, and the
-status bar's height from the window insets (`IslandGeometry`). Its height is the camera's and a
+**Everything it shows opens** (`IslandKind.card`): music, a running clock and a notification into
+their own cards; the pill at rest, the charger and the ringer into the **status card**: the battery,
+large, with what it is doing ("Charging · full in 1 h 5 min", "Charged", "Battery saver on", "Low
+battery", "On battery": `IslandRules.batteryWords`, the time from
+`BatteryManager.computeChargeTimeRemaining`), the flashlight on and off, and the ringer from ring to
+vibrate and back (`IslandRules.nextRinger`; into or out of silent Android allows only with Do Not
+Disturb access, which Zenith does not ask for, so from silent it opens Android's volume panel). A
+tap on the battery opens Android's battery page; a tap on the bubble opens what is in the bubble.
+So a tap always does something, with notification access or without.
+
+**The drop.** Android's status bar sits above every app's window and keeps every touch inside it.
+On most phones with a camera in the screen it covers all of the island (on the Galaxy A55 its foot
+is 6 dp under the island's), so a finger on the island reaches the status bar and never the island.
+There (`IslandGeometry.reachable` false), while the island shows anything, a small drop runs out of
+its middle and hangs just under the status bar (`IslandGeometry.drop`: 22 dp across, its middle 3 dp
+under the status bar's foot), joined to it by a neck that curves into each, the way water hangs
+from a tap, with a small arrow in it. A tap on the drop, or within 10 dp of it, opens the island,
+and it gives a little under the finger; nothing else takes a touch from the app under it. The camera
+stays in the middle of the island; an opened card grows out of the drop and folds back into it.
+**Drop to tap** turns it off. It is offered only on a phone whose status bar keeps those taps, and
+where the island can be reached, it never hangs.
+
+**Style** (`NotchStyle`, saved as `look`): **Black**, the default, is the camera's own black, which
+the camera disappears into. **Liquid Glass** is dark glass, made as Zenith's panes are from what a
+window over other apps can know (it cannot see the app under it, and Android's blur behind a window
+is off on many phones): a flat face of black at 76% (88% on a card, over more words) that the app
+shows faintly through, the theme's light on its edge (white in Liquid Glass, green into violet in
+Aurora, ice in Frost), a dark well round the lens so the lens sinks into the glass, and a small soft
+shadow (`drawNotchGlass`). The island, its drop and an open card are lit as one piece.
+
+All of it is measured from the phone: the camera's size and place from the display cutout (from
+Android 12 the cutout's own outline, which is the hole itself, where the box Android also gives can
+be looser: `CameraHole`), and the status bar's height from the window insets (`IslandGeometry`). Its height is the camera's and a
 hair, the icons sit in the middle of its rounded ends, and it grows to at most 46% of the screen's
 width, which keeps it clear of the clock and the status icons. Its words are in the phone's own
 sans, like the status bar beside it, whatever font the home screen is in.
@@ -767,9 +799,10 @@ of the screen. While a slider moves, the preview shows the pill even if it is of
 Notch over every app moves with it; **Reset to default** is there while anything has changed.
 
 Its page has a live preview, the top of this very phone at its own size with the same island on
-it, and buttons to try music, a call, a notification, silent, the charger and Do Not Disturb; then
-what it shows, the pill at rest, its size and position, and keeping out of the way in full screen
-and sideways. It needs
+it, in the style picked and with its drop, and buttons to try music, a call, a notification,
+silent, the charger and Do Not Disturb; then its style (each drawn as itself, over a light app) and
+the drop, what it shows, the pill at rest, its size and position, and keeping out of the way in
+full screen and sideways. It needs
 Android's "Display over other apps", and notification access for music, calls and notifications.
 Each is explained in a sheet before Android's page opens (`NotchAccessSheet`): what it is for, what
 Zenith does not do with it, and the steps on Android's page, which only names the permission.
@@ -780,13 +813,19 @@ allows accessibility services only for accessibility, Android 13 and later hide 
 window over other apps is what Android offers for exactly this, and keeps running reliably.
 
 `IslandService` keeps one small window round the camera while the island is on, Plus is active and
-Android allows it, which also keeps it running, and a second one while a card is open. Three
-things Android decides: a window over other apps that takes no touches is drawn at most 80% solid,
-so the island's window takes touches whenever it is in sight; the status bar sits above every
-app's window and keeps the touches inside it (on the Galaxy A55 a tap on the island itself went to
-the status bar), so the island also takes taps on a strip just under it; and Android's own
-Settings hides every app's window over it. It reads only what the phone's notifications and music
-already show, keeps nothing and sends nothing.
+Android allows it, which also keeps it running; the drop's own small window under the status bar,
+where it has one; and another while a card is open. Three things Android decides: a window over
+other apps that takes no touches is drawn at most 80% solid, so the island's windows take touches
+whenever they are drawn (the island's own sits inside the status bar, which keeps those touches,
+and the drop's is only as big as the drop and a finger round it); the status bar keeps the touches
+inside it, hence the drop; and Android's own Settings hides every app's window over it.
+
+The island's window keeps one size while the pill moves, growing at once and shrinking once it has
+settled, so it is not laid out again on every frame of a spring. Its windows share how it moves
+(`NotchMotion`), so what is drawn half in one and half in another is one shape, and a card's window
+takes the island over in the frame it is first drawn (`covered`), so glass, which shows what is
+under it, is never drawn twice. It reads only what the phone's notifications and music already
+show, keeps nothing and sends nothing.
 
 ## Themes
 

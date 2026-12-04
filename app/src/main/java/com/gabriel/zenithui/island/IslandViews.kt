@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -44,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -59,42 +61,60 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.boundingRect
+import androidx.compose.ui.geometry.translate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -105,13 +125,23 @@ import com.gabriel.zenithui.data.BatteryLook
 import com.gabriel.zenithui.data.IslandKind
 import com.gabriel.zenithui.data.IslandMoment
 import com.gabriel.zenithui.data.IslandRules
+import com.gabriel.zenithui.data.NotchCard
 import com.gabriel.zenithui.data.NotchFit
 import com.gabriel.zenithui.data.NotchStatus
+import com.gabriel.zenithui.data.NotchStyle
 import com.gabriel.zenithui.data.NotificationDots
 import com.gabriel.zenithui.data.Playing
 import com.gabriel.zenithui.ui.common.LocalMotionLevel
 import com.gabriel.zenithui.ui.common.Motion
 import com.gabriel.zenithui.ui.common.pressBounce
+import com.gabriel.zenithui.ui.theme.GlassColours
+import com.gabriel.zenithui.data.GlassTuning
+import com.gabriel.zenithui.ui.theme.LocalGlassTuning
+import com.gabriel.zenithui.ui.theme.LocalTheme
+import com.gabriel.zenithui.ui.theme.drawNotchGlass
+import com.gabriel.zenithui.ui.theme.glassColours
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlinx.coroutines.delay
 
 /**
@@ -170,10 +200,100 @@ data class IslandGeometry(
     /** The most room words have in one of the island's ends; a longer name is cut short. */
     val words: Dp get() = (widest - gap) / 2 - end - 7.dp
 
+    /**
+     * Whether a finger can reach the Notch itself. Android's status bar sits over every app's
+     * window and keeps every touch that lands on it; where it reaches below the Notch's middle (on
+     * most phones with a camera in the screen it covers all of it: the Galaxy A55's ends 6 dp under
+     * its foot), a tap on the Notch goes to the status bar and never to it.
+     */
+    val reachable: Boolean get() = top + height / 2 >= statusBar + REACH
+
+    /**
+     * Where the Notch cannot be reached ([reachable]), a drop hangs from its middle to just under the
+     * status bar, for a finger to land on: [DROP] across, its middle [DROP_BELOW] under the status
+     * bar's foot, joined to the Notch round the camera by a neck, so the camera stays in the middle
+     * of the Notch and the drop is what is tapped. Null where the Notch itself takes a tap.
+     */
+    val drop: NotchDrop? get() = if (reachable) null else NotchDrop(x = centreX, y = statusBar + DROP_BELOW, size = DROP, statusBar = statusBar)
+
     companion object {
+        /** How far below the status bar the Notch's middle has to be for a finger to reach it. */
+        val REACH = 4.dp
+
+        /** The drop: how wide it is, and how far under the status bar's foot its middle is. */
+        val DROP = 22.dp
+        val DROP_BELOW = 3.dp
+
         /** A phone like most: a camera of 24 dp in the middle of a status bar of 32 dp. */
         fun typical(width: Dp = 392.dp) = IslandGeometry(hole = 24.dp, holeX = width / 2, holeY = 20.dp, statusBar = 32.dp, width = width)
     }
+}
+
+/**
+ * The drop that hangs from the Notch where the status bar keeps its taps ([IslandGeometry.drop]),
+ * in dp from the top left of the screen: its middle, [x] and [y], and how wide it is, [size].
+ */
+@Immutable
+data class NotchDrop(val x: Dp, val y: Dp, val size: Dp, val statusBar: Dp) {
+    val top: Dp get() = y - size / 2
+    val foot: Dp get() = y + size / 2
+
+    /**
+     * Where a tap lands on it: from the status bar's foot, which keeps every touch above it, to
+     * [AROUND] round it, and nowhere else, so the app under it keeps every other touch.
+     */
+    val tapTop: Dp get() = statusBar
+    val tapFoot: Dp get() = foot + AROUND
+    val tapWidth: Dp get() = size + AROUND * 2
+
+    companion object {
+        /** How far round the drop a tap still lands on it. */
+        val AROUND = 10.dp
+    }
+}
+
+/**
+ * The camera's hole, in pixels from the top left of the screen: how wide it is, and where its
+ * middle is. Android says where the cut-out round it is in two ways. One is a box round it, which on
+ * many phones is looser than the hole: reaching up to the screen's edge, or down to the status bar's
+ * foot, so that its middle is not the hole's. The other, from Android 12, is the cut-out's own
+ * outline, which is the hole itself. The outline wins whenever it is round, as a camera's hole is,
+ * and in the box's place; otherwise the box, with the hole as wide as its narrower side.
+ */
+@Immutable
+data class CameraHole(val size: Float, val x: Float, val y: Float) {
+    companion object {
+        fun of(outline: Rect?, box: Rect?): CameraHole? {
+            val solid = box?.takeIf { it.width > 0f && it.height > 0f }
+            val round = outline?.takeIf {
+                it.width > 0f && it.height > 0f &&
+                    kotlin.math.max(it.width, it.height) <= kotlin.math.min(it.width, it.height) * ROUND &&
+                    (solid == null || it.overlaps(solid))
+            }
+            val hole = round ?: solid ?: return null
+            return CameraHole(kotlin.math.min(hole.width, hole.height), hole.center.x, hole.center.y)
+        }
+
+        /** How much longer than wide a hole can be and still be taken for round. */
+        private const val ROUND = 1.2f
+    }
+}
+
+/** The camera's hole, from what Android says of [cutout]: its own outline where it gives one, see [CameraHole.of]. */
+fun cameraHole(cutout: android.view.DisplayCutout?): CameraHole? {
+    if (cutout == null) return null
+    val box = cutout.boundingRectTop.takeIf { !it.isEmpty }?.let { Rect(it.left.toFloat(), it.top.toFloat(), it.right.toFloat(), it.bottom.toFloat()) }
+    val outline = if (Build.VERSION.SDK_INT >= 31) {
+        cutout.cutoutPath?.let { path ->
+            val bounds = android.graphics.RectF()
+            @Suppress("DEPRECATION")
+            path.computeBounds(bounds, true)
+            Rect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+        }
+    } else {
+        null
+    }
+    return CameraHole.of(outline, box)
 }
 
 /** This phone's camera and status bar, as the app's own window reports them. */
@@ -185,13 +305,13 @@ fun rememberIslandGeometry(): IslandGeometry {
     var geometry by remember { mutableStateOf(IslandGeometry.typical(width)) }
     LaunchedEffect(view, width) {
         val insets = view.rootWindowInsets ?: return@LaunchedEffect
-        val hole = insets.displayCutout?.boundingRectTop?.takeIf { !it.isEmpty }
+        val hole = cameraHole(insets.displayCutout)
         val bar = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(android.view.WindowInsets.Type.statusBars()).top else @Suppress("DEPRECATION") insets.systemWindowInsetTop
         geometry = with(density) {
             IslandGeometry(
-                hole = (hole?.let { minOf(it.width(), it.height()) } ?: 0).toDp(),
-                holeX = hole?.centerX()?.toDp() ?: (width / 2),
-                holeY = hole?.exactCenterY()?.toDp() ?: 0.dp,
+                hole = (hole?.size ?: 0f).toDp(),
+                holeX = hole?.x?.toDp() ?: (width / 2),
+                holeY = hole?.y?.toDp() ?: 0.dp,
                 statusBar = bar.toDp(),
                 width = width,
             )
@@ -224,6 +344,11 @@ data class IslandState(
     val secondary: IslandKind? = null,
     /** The icon of what is in the bubble, when it is a running clock. */
     val secondaryIcon: ImageBitmap? = null,
+    /** For the status card: the flashlight on, the ringer ("ring", "vibrate", "silent"), how long to full on the charger (-1: not known), battery saver on. */
+    val torch: Boolean = false,
+    val ringer: String = "ring",
+    val fullIn: Long = -1L,
+    val saver: Boolean = false,
 )
 
 /** What the island's parts do when they are touched. */
@@ -235,6 +360,10 @@ class IslandActions(
     val playPause: () -> Unit = {},
     val next: () -> Unit = {},
     val previous: () -> Unit = {},
+    /** The status card's: the flashlight on or off, the ringer on to the next, Android's battery page. */
+    val torch: () -> Unit = {},
+    val sound: () -> Unit = {},
+    val battery: () -> Unit = {},
 )
 
 private val INK = Color.White
@@ -289,28 +418,192 @@ private fun ringerLook(mode: String): Pair<String, Color> = when (mode) {
 // ---------------------------------------------------------------------- round the camera
 
 /**
- * The island round the camera. At rest it is exactly the camera, black on black, so it is not
- * there; for what is going on it grows out of it — wider, then a hair taller — with what it shows
- * in its two rounded ends, either side of the camera, and nothing over it. [expanded] keeps only a
- * short pill round the camera, for an open card to hang from. [skirt] is room below it that still
- * takes a tap, for a phone whose status bar keeps the touches on top of it.
+ * What the Notch's windows share as it moves, so that what is drawn half in one and half in another
+ * is one shape: how wide and tall the pill is now, how far the drop has run out of it, and whether
+ * the card's window is drawing all of it ([covered]). The pill's window moves them; the drop's
+ * window and the card follow them.
+ */
+@Stable
+class NotchMotion {
+    var width by mutableStateOf(0.dp)
+    var height by mutableStateOf(0.dp)
+
+    /** How far the drop has run out of the Notch: 0, not at all; 1, hanging where it hangs. */
+    var drip by mutableFloatStateOf(0f)
+
+    /** The card is up, in a window of its own, and draws the Notch with it: the others keep out of sight. */
+    var covered by mutableStateOf(false)
+
+    /** A finger is on the drop. */
+    var pressed by mutableStateOf(false)
+
+    /** How much a finger on it has pressed it in: 1, not at all. The pill and the drop both give. */
+    var squeeze by mutableFloatStateOf(1f)
+}
+
+/** [px] made even, so a window that wide sits exactly in the middle of a screen an even number of pixels wide. */
+private fun even(px: Int): Int = px + (px and 1)
+
+/** The Notch's window's top, in pixels: where the pill's top is. */
+internal fun IslandGeometry.topPx(density: Float): Int = (top.value * density).roundToInt()
+
+/**
+ * In pixels, where the Notch's own window ends and the drop's begins: the status bar's foot, which
+ * keeps every touch above it, or the pill's, if that is lower. Each window draws the part of the
+ * Notch on its side of it, so the two never draw the same pixel twice.
+ */
+internal fun IslandGeometry.splitPx(density: Float): Int =
+    kotlin.math.max((statusBar.value * density).roundToInt(), ((top + height).value * density).roundToInt())
+
+/** The drop's window: how wide, in pixels, even, as the Notch's own is. */
+internal fun NotchDrop.windowWidthPx(density: Float): Int = even((tapWidth.value * density).roundToInt())
+
+/** The drop's window: how tall, in pixels, from where the Notch's own window ends. */
+internal fun NotchDrop.windowHeightPx(geometry: IslandGeometry, density: Float): Int =
+    ((tapFoot.value * density).roundToInt() - geometry.splitPx(density)).coerceAtLeast(1)
+
+/**
+ * The Notch as one shape, in pixels: the pill round the camera, and, if there is one, the drop
+ * hanging from its middle, joined to it by a neck that widens into each with a curve, the way a
+ * drop of water hangs from a tap. x is from the camera's middle, y from the top of the screen, so
+ * each of the Notch's windows, drawing the part of it that is theirs, draws the same shape.
+ */
+@Immutable
+internal data class NotchFigure(val pill: RoundRect, val drop: Offset?, val dropRadius: Float, val fillet: Float, val lit: Rect) {
+
+    fun outline(): Path {
+        val shape = Path().apply { addRoundRect(pill) }
+        if (drop == null || dropRadius < 0.5f) return shape
+        val round = Path().apply { addOval(Rect(drop, dropRadius)) }
+        val joined = Path().apply { op(shape, round, PathOperation.Union) }
+        val neck = neck(drop) ?: return joined
+        return Path().apply { op(joined, neck, PathOperation.Union) }
+    }
+
+    /**
+     * Where the drop meets the pill's foot: a curve of [fillet] on each side, touching the pill's
+     * foot and the drop's round, so the two run into each other as water does.
+     */
+    private fun neck(at: Offset): Path? {
+        val foot = pill.bottom
+        val reach = dropRadius + fillet
+        val below = at.y - (foot + fillet)
+        if (fillet < 0.5f || below >= reach || below <= -reach) return null
+        val dx = sqrt(reach * reach - below * below)
+        // The curves have to meet the pill where its foot is flat.
+        if (dx > pill.width / 2f - pill.height / 2f) return null
+        val k = dropRadius / reach
+        val body = Path().apply {
+            moveTo(at.x - dx, foot - 1f)
+            lineTo(at.x + dx, foot - 1f)
+            lineTo(at.x + dx * k, at.y - below * k)
+            lineTo(at.x, kotlin.math.max(at.y, foot + 1f))
+            lineTo(at.x - dx * k, at.y - below * k)
+            close()
+        }
+        val curves = Path().apply {
+            addOval(Rect(Offset(at.x - dx, foot + fillet), fillet))
+            addOval(Rect(Offset(at.x + dx, foot + fillet), fillet))
+        }
+        return Path().apply { op(body, curves, PathOperation.Difference) }
+    }
+}
+
+/**
+ * The Notch's shape for [geometry], its pill [width] by [height] now, and its drop [drip] of the way
+ * out: see [NotchFigure]. The drop runs out of the pill's foot, growing as it falls to where it hangs.
+ * [squeeze] below 1 is a finger pressing it: the pill and the drop give a little, each round its middle.
+ */
+internal fun notchFigure(geometry: IslandGeometry, width: Dp, height: Dp, drip: Float, density: Density, squeeze: Float = 1f): NotchFigure = with(density) {
+    val top = geometry.topPx(this.density).toFloat() + ((geometry.height - height * squeeze) / 2).toPx()
+    val half = width.toPx() * squeeze / 2f
+    val tall = height.toPx() * squeeze
+    val pill = RoundRect(-half, top, half, top + tall, CornerRadius(tall / 2f))
+    val drop = geometry.drop
+    if (drop == null || drip <= 0.001f) return NotchFigure(pill, null, 0f, 0f, pill.boundingRect)
+    // Lit as one pane with the drop, reaching down as it runs out, so the light never jumps.
+    val lit = Rect(-half, top, half, top + tall + (drop.foot.toPx() - (top + tall)).coerceAtLeast(0f) * drip.coerceIn(0f, 1f))
+    val radius = drop.size.toPx() / 2f * drip * squeeze
+    // From inside the pill's foot, where it is out of sight, to where it hangs.
+    val from = pill.bottom - radius
+    val y = from + (drop.y.toPx() - from) * drip
+    val gap = y - radius - pill.bottom
+    val fillet = kotlin.math.max(DROP_FILLET.toPx() * drip.coerceIn(0f, 1f), gap / 2f * 1.1f)
+    NotchFigure(pill, Offset((drop.x - geometry.centreX).toPx(), y), radius, fillet, lit)
+}
+
+/** The curve where the drop meets the Notch, at its least. */
+private val DROP_FILLET = 5.dp
+
+/**
+ * Draws [figure] in [style]: the camera's own black, or dark glass lit at its edge in the theme's
+ * light (see drawNotchGlass), with a well round the camera at [camera], [cameraRadius] across. In
+ * the figure's own space: the caller moves it to where its window is.
+ */
+internal fun DrawScope.drawNotch(
+    figure: NotchFigure,
+    style: NotchStyle,
+    colours: GlassColours,
+    tuning: GlassTuning,
+    camera: Offset?,
+    cameraRadius: Float,
+    smoke: Float = NOTCH_SMOKE,
+) {
+    val outline = figure.outline()
+    when (style) {
+        NotchStyle.BLACK -> drawPath(outline, ISLAND)
+        NotchStyle.GLASS -> drawNotchGlass(outline, figure.lit, smoke, colours, tuning, camera, cameraRadius, shadow = 1f)
+    }
+}
+
+/** How dark the glass Notch's face is: the app under it shows through, faintly; the card's, over more words, a little less. */
+internal const val NOTCH_SMOKE = 0.76f
+internal const val CARD_SMOKE = 0.88f
+
+/** A small arrow pointing down, in the drop: it opens. */
+private fun DrawScope.drawChevron(at: Offset, colour: Color) {
+    val w = 4.dp.toPx()
+    val h = 2.2.dp.toPx()
+    val path = Path().apply {
+        moveTo(at.x - w, at.y - h / 2f)
+        lineTo(at.x, at.y + h / 2f)
+        lineTo(at.x + w, at.y - h / 2f)
+    }
+    drawPath(path, colour, style = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+/**
+ * The island round the camera, in a window over every app. At rest it is exactly the camera, black
+ * on black, so it is not there, or, with the pill at rest on, a small pill round it with the battery
+ * and a status icon or two; for what is going on it grows out of it, wider and a hair taller, with
+ * what it shows in its two rounded ends, either side of the camera, and nothing over it.
+ *
+ * Where the phone's status bar keeps the taps on it ([IslandGeometry.drop]), [drop] lets a drop run
+ * out of its middle to just under the status bar, for a finger to land on; the camera stays in the
+ * middle of the pill. The drop's own window (see [IslandDrop]) draws the part of it below the status
+ * bar and takes its taps; this one draws the rest. They share how it moves in [motion].
+ *
+ * Its window keeps one size while it moves: it grows at once and shrinks only once the pill has
+ * settled, so it is not laid out again on every frame of a spring.
  */
 @Composable
 fun IslandCompact(
     state: IslandState,
     geometry: IslandGeometry,
-    expanded: Boolean,
+    motion: NotchMotion,
     onTap: () -> Unit,
     onHold: () -> Unit,
     modifier: Modifier = Modifier,
-    skirt: Dp = 0.dp,
+    onBubble: () -> Unit = onTap,
+    style: NotchStyle = NotchStyle.BLACK,
+    drop: Boolean = false,
     visible: Boolean = true,
 ) {
     val reduced = LocalMotionLevel.current.reduced
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
-    val style = sideText()
-    fun wide(text: String): Dp = with(density) { measurer.measure(text, style, maxLines = 1).size.width.toDp() }
+    val text = sideText()
+    fun wide(words: String): Dp = with(density) { measurer.measure(words, text, maxLines = 1).size.width.toDp() }
     val kind = state.kind
     val item = geometry.item
     // How wide each end has to be for what is in it; the island is as wide as both, either side
@@ -330,45 +623,89 @@ fun IslandCompact(
         IslandKind.IDLE -> max(geometry.gap + side * 2, max(geometry.root + geometry.height * 0.6f, geometry.height * 2.6f))
         else -> geometry.gap + side * 2
     }
-    val targetW = when {
-        expanded -> geometry.root
-        kind == null -> geometry.rest
+    val targetW = when (kind) {
+        null -> geometry.rest
         // As wide as it was made to fit, but never so narrow that what is in its ends is cut.
         else -> min(max(natural * geometry.fit.width, geometry.gap + (geometry.end + max(lead, trail)) * 2), geometry.widest)
     }
-    val targetH = if (kind == null && !expanded) geometry.rest else geometry.height
+    val targetH = if (kind == null) geometry.rest else geometry.height
     val width by animateDpAsState(targetW, if (reduced) tween(Motion.REDUCED_MS) else islandSpring(230f, 0.76f), label = "islandWidth")
     val height by animateDpAsState(targetH, if (reduced) tween(Motion.REDUCED_MS) else islandSpring(300f, 0.86f), label = "islandHeight")
+    val hangs = drop && geometry.drop != null && kind != null
+    val drip by animateFloatAsState(
+        if (hangs) 1f else 0f,
+        if (reduced) tween(Motion.REDUCED_MS) else if (hangs) islandSpring(210f, 0.62f) else spring(dampingRatio = 1f, stiffness = 520f),
+        label = "islandDrip",
+    )
     var pressed by remember { mutableStateOf(false) }
-    val squeeze by animateFloatAsState(if (pressed) 0.94f else 1f, com.gabriel.zenithui.ui.common.Motion.press(), label = "islandPress")
+    // A finger on the pill, or on the drop in its own window: the Notch gives a little, all of it.
+    val squeeze by animateFloatAsState(if (pressed || motion.pressed) 0.94f else 1f, Motion.press(), label = "islandPress")
+    // Handed to the drop's window and the card, which draw the same shape from them. Read here, so
+    // each frame of any of them comes back through here and is handed on before it is drawn.
+    val nowWidth = width
+    val nowHeight = height
+    val nowDrip = drip
+    val nowSqueeze = squeeze
+    SideEffect {
+        motion.width = nowWidth
+        motion.height = nowHeight
+        motion.drip = nowDrip
+        motion.squeeze = nowSqueeze
+    }
     val bubble by animateFloatAsState(
-        if (state.secondary != null && !expanded) 1f else 0f,
+        if (state.secondary != null) 1f else 0f,
         if (reduced) tween(Motion.REDUCED_MS) else islandSpring(260f, 0.66f),
         label = "islandBubble",
     )
     val bubbleSide = (geometry.height + 6.dp) * bubble
-    val tappable = kind?.opens == true && !expanded
     val tap by rememberUpdatedState(onTap)
     val hold by rememberUpdatedState(onHold)
+    val bubbleTap by rememberUpdatedState(onBubble)
+    val colours = LocalTheme.current.glassColours()
+    val tuning = LocalGlassTuning.current
+
+    // The window keeps one size while the pill moves inside it: as wide as it is about to be at once,
+    // and narrower only once it has settled there.
+    val wants = targetW + if (state.secondary != null) (geometry.height + 6.dp) * 2 else 0.dp
+    var frame by remember { mutableStateOf(wants) }
+    LaunchedEffect(wants) {
+        if (wants >= frame) {
+            frame = wants
+        } else {
+            delay(FRAME_SETTLE_MS)
+            frame = wants
+        }
+    }
 
     AnimatedVisibility(visible = visible, enter = fadeIn(tween(220)), exit = fadeOut(tween(180)), modifier = modifier) {
       CompositionLocalProvider(LocalTextStyle provides ISLAND_TEXT) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.pointerInput(tappable) {
-                if (!tappable) return@pointerInput
-                detectTapGestures(
-                    onPress = {
-                        pressed = true
-                        tryAwaitRelease()
-                        pressed = false
-                    },
-                    onTap = { tap() },
-                    onLongPress = { hold() },
-                )
-            },
+        Box(
+            Modifier
+                .layout { measurable, _ ->
+                    // A little room either side, inside the status bar, for the glass's shadow.
+                    val wide = even((frame + NOTCH_ROOM * 2).roundToPx())
+                    val tall = if (geometry.drop != null) {
+                        geometry.splitPx(density.density) - geometry.topPx(density.density)
+                    } else {
+                        geometry.height.roundToPx()
+                    }.coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(wide, tall))
+                    layout(wide, tall) { placeable.place(0, 0) }
+                }
+                // What is below it is the drop's window's to draw: as a window clips, so does this,
+                // in Settings' preview, where the two are in one.
+                .clipToBounds()
+                .drawBehind {
+                    if (motion.covered) return@drawBehind
+                    val figure = notchFigure(geometry, motion.width, motion.height, motion.drip, this, motion.squeeze)
+                    translate(size.width / 2f, -geometry.topPx(density.density).toFloat()) {
+                        val camera = Offset((geometry.holeX - geometry.centreX).toPx(), geometry.holeY.toPx())
+                        drawNotch(figure, style, colours, tuning, camera.takeIf { geometry.hole > 0.dp }, geometry.hole.toPx() / 2f)
+                    }
+                },
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Row(verticalAlignment = Alignment.Top) {
+            Row(verticalAlignment = Alignment.Top, modifier = Modifier.graphicsLayer { alpha = if (motion.covered) 0f else 1f }) {
                 // As wide as the bubble on the right, so the island itself stays on the camera.
                 Spacer(Modifier.width(bubbleSide))
                 Box(
@@ -380,25 +717,40 @@ fun IslandCompact(
                             scaleY = squeeze
                         }
                         .clip(RoundedCornerShape(50))
-                        .background(ISLAND),
-                ) {
-                    if (!expanded) {
-                        AnimatedContent(
-                            targetState = kind,
-                            transitionSpec = {
-                                if (reduced) {
-                                    fadeIn(tween(Motion.REDUCED_MS)) togetherWith fadeOut(tween(Motion.REDUCED_MS))
-                                } else {
-                                    // In once the island has made room for it; out before it shrinks.
-                                    (fadeIn(tween(200, delayMillis = 110)) + scaleIn(tween(320, delayMillis = 80), initialScale = 0.82f)) togetherWith fadeOut(tween(100))
-                                }
-                            },
-                            label = "islandSides",
-                        ) { what ->
-                            val blur by transition.animateDp(label = "islandSidesBlur") { if (it == EnterExitState.Visible || reduced) 0.dp else 6.dp }
-                            Box(Modifier.fillMaxSize().blur(blur)) {
-                                Sides(what, state, geometry)
+                        .pointerInput(kind != null) {
+                            if (kind == null) return@pointerInput
+                            detectTapGestures(
+                                onPress = {
+                                    pressed = true
+                                    tryAwaitRelease()
+                                    pressed = false
+                                },
+                                onTap = { tap() },
+                                onLongPress = { hold() },
+                            )
+                        }
+                        .semantics {
+                            if (kind != null) {
+                                role = Role.Button
+                                contentDescription = "Zenith Notch: open"
                             }
+                        },
+                ) {
+                    AnimatedContent(
+                        targetState = kind,
+                        transitionSpec = {
+                            if (reduced) {
+                                fadeIn(tween(Motion.REDUCED_MS)) togetherWith fadeOut(tween(Motion.REDUCED_MS))
+                            } else {
+                                // In once the island has made room for it; out before it shrinks.
+                                (fadeIn(tween(200, delayMillis = 110)) + scaleIn(tween(320, delayMillis = 80), initialScale = 0.82f)) togetherWith fadeOut(tween(100))
+                            }
+                        },
+                        label = "islandSides",
+                    ) { what ->
+                        val blur by transition.animateDp(label = "islandSidesBlur") { if (it == EnterExitState.Visible || reduced) 0.dp else 6.dp }
+                        Box(Modifier.fillMaxSize().blur(blur)) {
+                            Sides(what, state, geometry)
                         }
                     }
                 }
@@ -414,8 +766,16 @@ fun IslandCompact(
                                     alpha = bubble.coerceIn(0f, 1f)
                                 }
                                 .size(geometry.height)
-                                .clip(CircleShape)
-                                .background(ISLAND),
+                                .drawBehind {
+                                    val ball = RoundRect(0f, 0f, size.width, size.height, CornerRadius(size.width / 2f))
+                                    val figure = NotchFigure(ball, null, 0f, 0f, ball.boundingRect)
+                                    drawNotch(figure, style, colours, tuning, null, 0f)
+                                }
+                                .pointerInput(state.secondary) {
+                                    // The bubble opens what is in it.
+                                    if (state.secondary == null) return@pointerInput
+                                    detectTapGestures(onTap = { bubbleTap() })
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             when (state.secondary) {
@@ -427,10 +787,81 @@ fun IslandCompact(
                     }
                 }
             }
-            if (skirt > 0.dp) Spacer(Modifier.height(skirt))
         }
       }
     }
+}
+
+/** How long the Notch's window waits, once the pill is smaller, before it is made smaller too. */
+private const val FRAME_SETTLE_MS = 700L
+
+/** Room either side of the pill in its window, for the glass's soft shadow. */
+private val NOTCH_ROOM = 8.dp
+
+/**
+ * The drop that hangs from the Notch where the phone's status bar keeps the taps on the Notch for
+ * itself (see [IslandGeometry.drop]), in a small window of its own just under the status bar: it
+ * draws the part of the Notch's shape that is below the status bar, a small arrow in the drop, and
+ * takes the taps that land on it or a little round it, and no others. It follows the pill's window
+ * in [motion]: how far it has run out, and how wide the pill is.
+ */
+@Composable
+fun IslandDrop(
+    geometry: IslandGeometry,
+    motion: NotchMotion,
+    onTap: () -> Unit,
+    onHold: () -> Unit,
+    modifier: Modifier = Modifier,
+    style: NotchStyle = NotchStyle.BLACK,
+    visible: Boolean = true,
+) {
+    val drop = geometry.drop ?: return
+    val density = LocalDensity.current
+    // Out of sight with the Notch's own window, at the same pace (see IslandCompact).
+    val seen by animateFloatAsState(if (visible) 1f else 0f, tween(if (visible) 220 else 180), label = "dropSeen")
+    val colours = LocalTheme.current.glassColours()
+    val tuning = LocalGlassTuning.current
+    val tap by rememberUpdatedState(onTap)
+    val hold by rememberUpdatedState(onHold)
+    val lit by animateFloatAsState(if (motion.pressed) 1f else 0f, tween(if (motion.pressed) 60 else 280), label = "dropLit")
+    fun ready() = motion.drip > 0.6f && !motion.covered
+    Box(
+        modifier
+            .layout { measurable, _ ->
+                val wide = drop.windowWidthPx(density.density)
+                val tall = drop.windowHeightPx(geometry, density.density)
+                val placeable = measurable.measure(Constraints.fixed(wide, tall))
+                layout(wide, tall) { placeable.place(0, 0) }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        if (!ready()) return@detectTapGestures
+                        motion.pressed = true
+                        tryAwaitRelease()
+                        motion.pressed = false
+                    },
+                    onTap = { if (ready()) tap() },
+                    onLongPress = { if (ready()) hold() },
+                )
+            }
+            .semantics {
+                role = Role.Button
+                contentDescription = "Zenith Notch: open"
+            }
+            .clipToBounds()
+            .graphicsLayer { alpha = seen }
+            .drawBehind {
+                if (motion.covered || motion.drip <= 0.001f) return@drawBehind
+                val figure = notchFigure(geometry, motion.width, motion.height, motion.drip, this, motion.squeeze)
+                translate(size.width / 2f, -geometry.splitPx(density.density).toFloat()) {
+                    drawNotch(figure, style, colours, tuning, null, 0f)
+                    val at = figure.drop ?: return@translate
+                    val ink = if (style == NotchStyle.GLASS) 0.78f else 0.55f
+                    drawChevron(Offset(at.x, at.y + 0.5.dp.toPx()), Color.White.copy(alpha = ((ink + (1f - ink) * lit) * motion.drip.coerceIn(0f, 1f))))
+                }
+            },
+    )
 }
 
 /** Who a notification is from, as short as it goes. */
@@ -498,26 +929,42 @@ private fun Sides(kind: IslandKind?, state: IslandState, geometry: IslandGeometr
 // ---------------------------------------------------------------------- the card it opens into
 
 /**
- * A card opened from the island: it grows out of the island round the camera and drops below the
- * status bar, still joined to it by a neck — one shape of black, as if it had run out of the
- * camera — with what is in it coming into focus once there is room. A tap on the card opens what
- * it is about; anywhere else closes it. [open] false folds it back up into the camera, and then
- * [onClosed]. [from] is how wide the island was when it opened.
+ * A card opened from the island: it grows out of the Notch as it was ([motion]: the pill, and the
+ * drop if one hung from it) and drops below the status bar, still joined to it by a neck — one shape,
+ * as if it had run out of the camera — with what is in it coming into focus once there is room. A
+ * tap on the card opens what it is about; anywhere else closes it. [open] false folds it back into
+ * the Notch as it is, and then [onClosed].
+ *
+ * It is drawn in a window of its own. Until that window is on screen it draws nothing and says so
+ * with [onReady]; from the frame the Notch's own windows hand it the Notch ([NotchMotion.covered]),
+ * it draws all of it and they draw none, so the two are never seen at once: glass, which the app
+ * shows through, would show a darker patch with two rims.
  */
 @Composable
 fun IslandCard(
     state: IslandState,
     geometry: IslandGeometry,
+    motion: NotchMotion,
     open: Boolean,
-    from: Dp,
     actions: IslandActions,
     onClosed: () -> Unit,
     modifier: Modifier = Modifier,
+    style: NotchStyle = NotchStyle.BLACK,
+    onReady: () -> Unit = {},
 ) {
     val reduced = LocalMotionLevel.current.reduced
     val progress = remember { Animatable(0f) }
     val closed by rememberUpdatedState(onClosed)
-    LaunchedEffect(open) {
+    val ready by rememberUpdatedState(onReady)
+    LaunchedEffect(Unit) {
+        // Two frames: the window is on screen, and has drawn.
+        withFrameNanos { }
+        withFrameNanos { }
+        ready()
+    }
+    val shown = motion.covered
+    LaunchedEffect(open, shown) {
+        if (open && !shown) return@LaunchedEffect
         if (reduced) {
             progress.animateTo(if (open) 1f else 0f, tween(Motion.REDUCED_MS))
         } else {
@@ -528,6 +975,8 @@ fun IslandCard(
     val kind = state.kind
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
+    val colours = LocalTheme.current.glassColours()
+    val tuning = LocalGlassTuning.current
     val message = if (kind == IslandKind.NOTIFICATION) state.moment?.text.orEmpty() else ""
     val lines = remember(message, geometry.cardWidth, density) {
         if (message.isBlank()) {
@@ -537,25 +986,18 @@ fun IslandCard(
             measurer.measure(message, READ_TEXT, maxLines = 3, constraints = Constraints(maxWidth = room)).lineCount
         }
     }
-    val height = when (kind) {
-        IslandKind.MUSIC -> 158.dp
-        IslandKind.LIVE -> 100.dp
-        IslandKind.NOTIFICATION -> max(72.dp, 68.dp + 19.dp * lines)
-        else -> 132.dp
+    val height = when (kind?.card) {
+        NotchCard.MUSIC -> 158.dp
+        NotchCard.LIVE -> 100.dp
+        NotchCard.READ -> max(72.dp, 68.dp + 19.dp * lines)
+        NotchCard.STATUS -> 96.dp
+        null -> 132.dp
     }
     val cardW = geometry.cardWidth
     val left = (geometry.centreX - cardW / 2).coerceIn(10.dp, (geometry.width - 10.dp - cardW).coerceAtLeast(10.dp))
     val target = DpRect(left, geometry.cardTop, left + cardW, geometry.cardTop + height)
-    val start = DpRect(geometry.centreX - from / 2, geometry.top, geometry.centreX + from / 2, geometry.top + geometry.height)
     val p = progress.value
-    val now = DpRect(
-        lerp(start.left, target.left, p),
-        lerp(start.top, target.top, p),
-        lerp(start.right, target.right, p),
-        lerp(start.bottom, target.bottom, p),
-    )
-    val corner = lerp(geometry.height / 2, 30.dp, p.coerceIn(0f, 1f))
-    val shown = ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
+    val content = ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
 
     Box(
         modifier
@@ -568,24 +1010,46 @@ fun IslandCard(
                 }
             },
     ) {
-        // One shape of black: the pill round the camera, the card, and the neck between them. A soft
-        // shadow under the card lifts it off a pale app; a hairline at its edge marks it on a dark one.
         Canvas(Modifier.fillMaxSize()) {
-            val card = roundRect(now, corner, this)
-            for (step in 1..4) {
-                val spread = step * 3.dp.toPx()
-                drawRoundRect(
-                    color = Color.Black.copy(alpha = 0.07f * p.coerceIn(0f, 1f) / step),
-                    topLeft = Offset(card.left - spread, card.top - spread + step * 2.dp.toPx()),
-                    size = Size(card.width + spread * 2, card.height + spread * 2),
-                    cornerRadius = CornerRadius(card.topLeftCornerRadius.x + spread),
-                )
+            if (!motion.covered) return@Canvas
+            val centre = geometry.centreX.toPx()
+            // Where it starts: the Notch as it is, drawn as its own windows draw it.
+            val start = notchFigure(geometry, motion.width, motion.height, motion.drip, this, motion.squeeze)
+            val camera = Offset((geometry.holeX - geometry.centreX).toPx(), geometry.holeY.toPx()).takeIf { geometry.hole > 0.dp }
+            translate(left = centre) {
+                if (p <= 0.0005f) {
+                    drawNotch(start, style, colours, tuning, camera, geometry.hole.toPx() / 2f)
+                    return@translate
+                }
+                val card = cardBody(start, target, centre, p, this)
+                val rootW = mix(start.pill.width, geometry.root.toPx(), p.coerceIn(0f, 1f))
+                val rootH = mix(start.pill.height, geometry.height.toPx(), p.coerceIn(0f, 1f))
+                val rootTop = geometry.topPx(density.density) + (geometry.height.toPx() - rootH) / 2f
+                val root = RoundRect(-rootW / 2f, rootTop, rootW / 2f, rootTop + rootH, CornerRadius(rootH / 2f))
+                val shape = silhouette(root, card, geometry.hole.toPx(), this)
+                val lift = p.coerceIn(0f, 1f)
+                when (style) {
+                    NotchStyle.BLACK -> {
+                        // A soft shadow under the card lifts it off a pale app; a hairline at its
+                        // edge marks it on a dark one, in every theme: the Notch is the camera's black.
+                        for (step in 1..4) {
+                            val spread = step * 3.dp.toPx()
+                            drawRoundRect(
+                                color = Color.Black.copy(alpha = 0.07f * lift / step),
+                                topLeft = Offset(card.left - spread, card.top - spread + step * 2.dp.toPx()),
+                                size = Size(card.width + spread * 2, card.height + spread * 2),
+                                cornerRadius = CornerRadius(card.topLeftCornerRadius.x + spread),
+                            )
+                        }
+                        drawPath(shape, ISLAND)
+                        drawPath(shape, Color.White.copy(alpha = 0.09f * lift), style = Stroke(1.dp.toPx()))
+                    }
+                    NotchStyle.GLASS -> {
+                        val lit = Rect(kotlin.math.min(root.left, card.left), root.top, kotlin.math.max(root.right, card.right), kotlin.math.max(root.bottom, card.bottom))
+                        drawNotchGlass(shape, lit, mix(NOTCH_SMOKE, CARD_SMOKE, lift), colours, tuning, camera, geometry.hole.toPx() / 2f, shadow = 1f + lift)
+                    }
+                }
             }
-            val shape = silhouette(geometry, now, corner, this)
-            drawPath(shape, ISLAND)
-            // A hairline marks it on a dark app, in every theme: the Notch is the camera's black.
-            val rim = Color.White.copy(alpha = 0.09f)
-            drawPath(shape, rim.copy(alpha = rim.alpha * p.coerceIn(0f, 1f)), style = Stroke(1.dp.toPx()))
         }
         // What is in the card, at its full size, seen only inside the card as it grows.
         CompositionLocalProvider(LocalTextStyle provides ISLAND_TEXT) {
@@ -593,8 +1057,12 @@ fun IslandCard(
             Modifier
                 .fillMaxSize()
                 .drawWithContent {
-                    val card = Path().apply { addRoundRect(roundRect(now, corner, this@drawWithContent)) }
-                    clipPath(card) { this@drawWithContent.drawContent() }
+                    if (!motion.covered || p <= 0.0005f) return@drawWithContent
+                    // Seen through the card's own shape as it grows: the one the canvas draws.
+                    val centre = geometry.centreX.toPx()
+                    val start = notchFigure(geometry, motion.width, motion.height, motion.drip, this, motion.squeeze)
+                    val clip = Path().apply { addRoundRect(cardBody(start, target, centre, p, this@drawWithContent).translate(Offset(centre, 0f))) }
+                    clipPath(clip) { this@drawWithContent.drawContent() }
                 },
         ) {
             Box(
@@ -602,18 +1070,19 @@ fun IslandCard(
                     .offset(target.left, target.top)
                     .size(target.right - target.left, height)
                     .graphicsLayer {
-                        alpha = shown
-                        val scale = 0.95f + 0.05f * shown
+                        alpha = content
+                        val scale = 0.95f + 0.05f * content
                         scaleX = scale
                         scaleY = scale
                     }
-                    .blur(10.dp * (1f - shown)),
+                    .blur(10.dp * (1f - content)),
             ) {
-                when (kind) {
-                    IslandKind.MUSIC -> MusicCard(state, actions)
-                    IslandKind.LIVE -> LiveCard(state, actions)
-                    IslandKind.NOTIFICATION -> ReadCard(state, actions)
-                    else -> Unit
+                when (kind?.card) {
+                    NotchCard.MUSIC -> MusicCard(state, actions)
+                    NotchCard.LIVE -> LiveCard(state, actions)
+                    NotchCard.READ -> ReadCard(state, actions)
+                    NotchCard.STATUS -> StatusCard(state, actions)
+                    null -> Unit
                 }
             }
         }
@@ -625,28 +1094,37 @@ fun IslandCard(
 @Immutable
 private data class DpRect(val left: Dp, val top: Dp, val right: Dp, val bottom: Dp)
 
-private fun roundRect(r: DpRect, corner: Dp, density: androidx.compose.ui.unit.Density): RoundRect = with(density) {
-    val radius = corner.toPx().coerceAtMost(((r.bottom - r.top).toPx() / 2f).coerceAtLeast(0f))
-    RoundRect(r.left.toPx(), r.top.toPx(), r.right.toPx(), r.bottom.toPx(), CornerRadius(radius))
+private fun mix(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+/**
+ * The card's own body [p] of the way open, in the Notch's figure space (see [NotchFigure]): from the
+ * drop if one hung from the Notch, or else from the pill, to [target], its corners rounding from the
+ * one's to the card's.
+ */
+private fun cardBody(start: NotchFigure, target: DpRect, centre: Float, p: Float, density: androidx.compose.ui.unit.Density): RoundRect = with(density) {
+    val from = start.drop?.let { Rect(it, start.dropRadius) } ?: start.pill.boundingRect
+    val fromCorner = start.drop?.let { start.dropRadius } ?: (start.pill.height / 2f)
+    val to = Rect(target.left.toPx() - centre, target.top.toPx(), target.right.toPx() - centre, target.bottom.toPx())
+    val body = Rect(mix(from.left, to.left, p), mix(from.top, to.top, p), mix(from.right, to.right, p), mix(from.bottom, to.bottom, p))
+    val corner = mix(fromCorner, 30.dp.toPx(), p.coerceIn(0f, 1f))
+    RoundRect(body, CornerRadius(corner.coerceAtMost(body.height / 2f).coerceAtLeast(0f)))
 }
 
 /**
- * The open island as one shape: the short pill round the camera, the card below it, and, once the
- * card has dropped clear, a neck joining them that widens into each with a curve, the way a drop
- * of water hangs from a tap.
+ * The open island as one shape: the short pill round the camera ([root]), the [card] below it, and,
+ * once the card has dropped clear, a neck joining them that widens into each with a curve, the way
+ * a drop of water hangs from a tap. [hole] is the camera's width, which the neck is at its least.
  */
-private fun silhouette(geometry: IslandGeometry, card: DpRect, corner: Dp, density: androidx.compose.ui.unit.Density): Path = with(density) {
-    val cx = geometry.centreX.toPx()
-    val rootHalf = geometry.root.toPx() / 2f
-    val rootTop = geometry.top.toPx()
-    val rootBottom = rootTop + geometry.height.toPx()
-    val root = Path().apply { addRoundRect(RoundRect(cx - rootHalf, rootTop, cx + rootHalf, rootBottom, CornerRadius(geometry.height.toPx() / 2f))) }
-    val body = Path().apply { addRoundRect(roundRect(card, corner, this@with)) }
-    var shape = Path().apply { op(root, body, PathOperation.Union) }
-    val cardTop = card.top.toPx()
+private fun silhouette(root: RoundRect, card: RoundRect, hole: Float, density: androidx.compose.ui.unit.Density): Path = with(density) {
+    val cx = (root.left + root.right) / 2f
+    val rootBottom = root.bottom
+    val rootPath = Path().apply { addRoundRect(root) }
+    val body = Path().apply { addRoundRect(card) }
+    var shape = Path().apply { op(rootPath, body, PathOperation.Union) }
+    val cardTop = card.top
     val gap = cardTop - rootBottom
     if (gap > 0.5f) {
-        val half = (geometry.hole.toPx().coerceAtLeast(geometry.height.toPx() * 0.6f)) / 2f
+        val half = kotlin.math.min(hole.coerceAtLeast(root.height * 0.6f), card.width * 0.6f) / 2f
         val r = (gap / 2f).coerceAtMost(6.dp.toPx())
         val neck = Path().apply {
             addRect(Rect(cx - half, rootBottom - 1f, cx + half, cardTop + 1f))
@@ -804,6 +1282,84 @@ private fun ReadCard(state: IslandState, actions: IslandActions) {
                 Text(moment?.text.orEmpty(), style = READ_TEXT, color = INK.copy(alpha = 0.86f), maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
         }
+    }
+}
+
+/**
+ * The Notch at rest, the charger and the ringer, opened: the battery, large, with how it is doing in
+ * words (a tap opens Android's battery page), and two round buttons a launcher can work without
+ * asking for anything more: the flashlight, and the ringer.
+ */
+@Composable
+private fun StatusCard(state: IslandState, actions: IslandActions) {
+    val look = IslandRules.battery(state.level, state.charging)
+    Row(
+        Modifier.fillMaxSize().padding(start = 20.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            Modifier
+                .weight(1f)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { actions.battery() }
+                .semantics(mergeDescendants = true) { role = Role.Button },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${state.level}%",
+                    color = if (look == BatteryLook.NORMAL) INK else batteryColour(look),
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Light,
+                    fontFamily = ISLAND_FONT,
+                    style = TextStyle(fontFeatureSettings = "tnum", platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(9.dp))
+                Battery(state.level, batteryColour(look))
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                IslandRules.batteryWords(state.level, state.charging, state.fullIn, state.saver),
+                color = QUIET,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        RoundButton(
+            said = if (state.torch) "Flashlight, on" else "Flashlight, off",
+            lit = state.torch,
+            onClick = actions.torch,
+        ) { tint -> Icon(Icons.Rounded.FlashlightOn, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp)) }
+        Spacer(Modifier.width(10.dp))
+        val (word, colour) = ringerLook(state.ringer)
+        RoundButton(said = "Ringer: $word", lit = false, onClick = actions.sound) { tint ->
+            Bell(state.ringer, if (state.ringer == "silent") colour else tint, 22.dp)
+        }
+    }
+}
+
+/**
+ * A round button on a card, 48 dp across: a soft white disc, lit white with a black glyph while
+ * what it works is on, as the phone's own quick settings light theirs.
+ */
+@Composable
+private fun RoundButton(said: String, lit: Boolean, onClick: () -> Unit, glyph: @Composable (Color) -> Unit) {
+    val fill by animateColorAsState(if (lit) Color.White else Color.White.copy(alpha = 0.14f), tween(180), label = "roundFill")
+    Box(
+        Modifier
+            .size(48.dp)
+            .pressBounce()
+            .clip(CircleShape)
+            .background(fill)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = said
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        glyph(if (lit) Color.Black else INK)
     }
 }
 

@@ -143,6 +143,17 @@ class SettingsCatalogTest {
     }
 
     @Test
+    fun `the Notch's style and its drop are found by what people would call them`() {
+        assertEquals("islandStyle", found("notch glass").first())
+        assertEquals("islandStyle", found("notch black").first())
+        assertEquals("islandDrop", found("notch tap").first())
+        assertEquals("islandDrop", found("notch drop").first())
+        // Liquid Glass is still the theme first.
+        assertEquals("theme", found("liquid glass").first())
+        listOf("islandStyle", "islandDrop").forEach { id -> assertEquals(SettingsPage.Island, SettingsCatalog.entries.first { it.id == id }.page) }
+    }
+
+    @Test
     fun `the account and its backup are found when the build has a server`() {
         assertEquals("account", SettingsCatalog.search("sign in").first().id)
         assertTrue("account" in SettingsCatalog.search("google").map { it.id })

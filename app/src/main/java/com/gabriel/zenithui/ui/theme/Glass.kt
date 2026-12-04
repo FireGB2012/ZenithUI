@@ -36,7 +36,9 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -1251,3 +1253,71 @@ fun GlassPanel(
         Box(modifier = Modifier.padding(contentPadding), content = content)
     }
 }
+
+/**
+ * The Zenith Notch in glass (NotchStyle.GLASS). Over other apps there is nothing for it to bend: it
+ * cannot see the app under it, and Android's blur behind a window is off on many phones. So it is
+ * made, as glass lying in glass is, from what it can know: a dark, flat face, [smoke] of black, that
+ * the app shows through faintly; the same hairline of light as every pane, and the soft light just
+ * inside it, in the theme's light ([colours]) from the same lamp ([tuning]), lit across [lit], the
+ * Notch and all that hangs from it as one pane, so a drop or a card is lit as one piece with it; a
+ * dark well round the camera at [lens], [lensRadius] its radius, feathered, so the lens sinks into
+ * the glass instead of showing as a black dot in grey; and a soft shadow straight down, [shadow]
+ * times as deep as the Notch's own (a card's is deeper).
+ */
+internal fun DrawScope.drawNotchGlass(
+    outline: androidx.compose.ui.graphics.Path,
+    lit: androidx.compose.ui.geometry.Rect,
+    smoke: Float,
+    colours: GlassColours,
+    tuning: GlassTuning,
+    lens: Offset?,
+    lensRadius: Float,
+    shadow: Float = 1f,
+) {
+    if (shadow > 0f) {
+        // Cast under the glass only, so the face stays as see-through as it is.
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.Black.copy(alpha = (NOTCH_SHADOW_ALPHA * shadow).coerceAtMost(0.45f)).toArgb()
+            maskFilter = android.graphics.BlurMaskFilter(NOTCH_SHADOW_BLUR.dp.toPx() * (0.6f + 0.4f * shadow), android.graphics.BlurMaskFilter.Blur.NORMAL)
+        }
+        val cast = android.graphics.Path(outline.asAndroidPath()).apply { offset(0f, NOTCH_SHADOW_DROP.dp.toPx() * shadow) }
+        clipPath(outline, androidx.compose.ui.graphics.ClipOp.Difference) {
+            drawIntoCanvas { it.nativeCanvas.drawPath(cast, paint) }
+        }
+    }
+    drawPath(outline, Color.Black.copy(alpha = smoke))
+    clipPath(outline) {
+        if (lens != null && lensRadius > 0f) {
+            val reach = lensRadius * LENS_WELL
+            drawCircle(
+                Brush.radialGradient(
+                    0f to Color.Black,
+                    (1f / LENS_WELL) to Color.Black.copy(alpha = 0.92f),
+                    1f to Color.Transparent,
+                    center = lens,
+                    radius = reach,
+                ),
+                radius = reach,
+                center = lens,
+            )
+        }
+        val look = onGlassLook(dark = true, strength = 1f, colours = colours).tuned(tuning)
+        val shape = androidx.compose.ui.graphics.Path().apply { addPath(outline, Offset(-lit.left, -lit.top)) }
+        translate(lit.left, lit.top) {
+            drawRim(lit.size, Outline.Generic(shape), look, lightFrom(Offset.Zero, tuning), dark = true, hairline = rimHairline(lit.size, density))
+        }
+    }
+}
+
+/** How far round the camera the glass Notch's dark well reaches, as a share of the camera's radius. */
+private const val LENS_WELL = 1.35f
+
+/**
+ * The glass Notch's shadow: how soft (dp), how far down (dp), and how dark. Small, so the pill's
+ * fades out inside the status bar, where its window ends: a window is a box, and a shadow cut by
+ * its edge would show as a line.
+ */
+private const val NOTCH_SHADOW_BLUR = 5f
+private const val NOTCH_SHADOW_DROP = 1.5f
+private const val NOTCH_SHADOW_ALPHA = 0.22f

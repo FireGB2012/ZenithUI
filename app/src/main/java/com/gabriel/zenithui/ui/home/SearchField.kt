@@ -57,6 +57,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -77,6 +78,7 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -95,12 +97,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -159,20 +158,20 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Search out of the pill, the home screen's third twist. Tapping the Search pill stretches its glass
- * into a wide field that rides up on the keyboard, the home screen dimming behind it (and softening:
+ * Search out of the key, the home screen's third twist. Tapping the Search key at the end of the dock
+ * stretches its glass into a wide field that rides up on the keyboard, the home screen dimming behind it (and softening:
  * the home screen blurs itself, on Android 12 and up). What is typed finds apps by their names
  * ([AppSearch]), then the answers the drawer gives (a sum, a conversion, a setting, a shortcut), then
  * a search of the web. Back, a tap outside it, or the keyboard put away shrinks it back into the
- * pill with a small wobble. With movement reduced, or with no pill on the screen to come out of, it
+ * key with a small wobble. With movement reduced, or with no key on the screen to come out of, it
  * fades in and out where it sits instead.
  *
- * [open] says which way it is going, and [from] is where the pill is, in the window's pixels. Its
- * glass is painted with the lens at [pillToField] of the way between the two, on a spring that
- * carries it a little past the field as it opens and a little into the pill as it closes, the way
- * the card an app opens in is painted: a pill stretched by a layer would have a thicker rim, bent
- * corners and a magnified wallpaper. At either end it is the pill's own glass to the pixel, so the
- * pill is not drawn while this is ([onShrunk] says when it may be again).
+ * [open] says which way it is going, and [from] is where the key is, in the window's pixels. Its
+ * glass is painted with the lens at [keyToField] of the way between the two, on a spring that
+ * carries it a little past the field as it opens and a little into the key as it closes, the way
+ * the card an app opens in is painted: a key stretched by a layer would have a thicker rim, a bent
+ * edge and a magnified wallpaper. At either end it is the key's own glass to the pixel, so the key
+ * is not drawn while this is ([onShrunk] says when it may be again).
  *
  * The field is the home screen's typing area while it has the keyboard ([HomeTypingArea]), as a
  * note or to-do widget's is: a note being typed in gives the keyboard up to it, and the home screen
@@ -193,15 +192,17 @@ fun SearchField(
     onSetting: (SettingsLinks.Link) -> Unit = {},
     /** A sum's answer or a conversion, tapped to copy it. */
     onCopy: (String) -> Unit = {},
-    /** The glass is back in the pill and nothing of the field is drawn: the pill can show again. */
+    /** The glass is back in the key and nothing of the field is drawn: the key can show again. */
     onShrunk: () -> Unit = {},
+    /** The glass has just landed back in the key, before it settles there: for a splash of light. */
+    onLanded: () -> Unit = {},
     /** The shape the home screen's icons are cut to, for the apps it finds. */
     iconShape: Shape = ZenithShapes.icon,
 ) {
     val reduced = LocalMotionLevel.current.reduced
-    // Out of the pill and back into it; without a pill to come out of, or with movement reduced, a fade.
+    // Out of the key and back into it; without a key to come out of, or with movement reduced, a fade.
     val stretch = !reduced && !from.isEmpty
-    // Settling finely, so the glass's last step into the pill is too small to see as the pill takes over.
+    // Settling finely, so the glass's last step into the key is too small to see as the key takes over.
     val progress = remember { Animatable(0f, visibilityThreshold = 0.001f) }
     var query by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
@@ -210,6 +211,7 @@ fun SearchField(
     val density = LocalDensity.current
     val closing by rememberUpdatedState(onClose)
     val shrunk by rememberUpdatedState(onShrunk)
+    val landed by rememberUpdatedState(onLanded)
 
     // Where the field is, in the window, for the glass to stretch to; and where this is drawn.
     var fieldAt by remember { mutableStateOf(Rect.Zero) }
@@ -229,7 +231,14 @@ fun SearchField(
             progress.animateTo(1f, if (stretch) STRETCH else tween(Motion.REDUCED_MS))
         } else {
             runCatching { focusManager.clearFocus(force = true) }
-            progress.animateTo(0f, if (stretch) SHRINK else tween(Motion.REDUCED_MS))
+            // Landing as it first gets back into the key, before the spring has settled it there.
+            var down = !stretch
+            progress.animateTo(0f, if (stretch) SHRINK else tween(Motion.REDUCED_MS)) {
+                if (!down && value <= LANDS_AT) {
+                    down = true
+                    landed()
+                }
+            }
             shrunk()
         }
     }
@@ -248,7 +257,7 @@ fun SearchField(
     }
     BackHandler(enabled = open) { closing() }
 
-    // Once the field has faded on its way back into the pill, what is in it is taken away, so that
+    // Once the field has faded on its way back into the key, what is in it is taken away, so that
     // nothing of it takes the touches meant for the home screen while the glass finishes shrinking.
     val faded by remember(stretch) { derivedStateOf { progress.value < if (stretch) CONTENT_GONE else 0.02f } }
     val live = open || !faded
@@ -263,14 +272,14 @@ fun SearchField(
     val savedWall = LocalWallColour.current
     val strength = LocalGlassStrength.current.coerceIn(0f, 1.4f)
     val body = LocalGlassBody.current
-    // The lens every pane on the home screen shares: the pill's own glass, stretched.
+    // The lens every pane on the home screen shares: the key's own glass, stretched.
     val lens = sharedLens(levels)
     val paint = remember { FieldPaint() }
     // A theme whose panes are solid draws the field in its own face and edge, words in its ink with
     // no shadow under them; Liquid Glass draws its glass, words white with the names' shadow.
     val theme = LocalTheme.current
     val themed = !theme.isGlass
-    // The theme's glass, as the pill's: its veil and the light on its edge.
+    // The theme's glass, as the key's: its veil and the light on its edge.
     val colours = remember(theme) { theme.glassColours() }
     val ink = wallPaneInk()
     val palette = LocalPalette.current
@@ -278,17 +287,12 @@ fun SearchField(
     val fieldFace = panelFace(theme, palette, Color.Unspecified, tinted = false, solid = 0.5f)
     val fieldEdge = palette.edge
     val shadow = if (themed) null else labelShadow(onWallpaper = true, legacyShadow = LocalLabelStyle.current.shadow, density = density.density)
-    // The pill's own magnifier and word, set as the pill sets them, painted in the middle of the glass
-    // as it leaves the pill and fading as it stretches, and coming back as it shrinks: without them
-    // the words would blink out the moment the pill was tapped, and in again as it reappeared.
-    val measurer = rememberTextMeasurer()
-    val pillWordsStyle = LocalTextStyle.current
-        .merge(TextStyle(shadow = shadow))
-        .merge(TextStyle(color = ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold))
-    val pillWords = remember(measurer, pillWordsStyle) { measurer.measure("Search", pillWordsStyle, maxLines = 1) }
+    // The key's own magnifier, as big as the key has it, painted in the middle of the glass as it
+    // leaves the key and fading as it stretches, and coming back as it shrinks: without it the
+    // magnifier would blink out the moment the key was tapped, and in again as it reappeared.
     val magnifier = rememberVectorPainter(Icons.Rounded.Search)
 
-    // Its words stand on the wallpaper, as the pill's do: white, with the names' shadow, in Light and in Dark.
+    // Its words stand on the wallpaper, as the key's magnifier does: white, with the names' shadow, in Light and in Dark.
     OnWallpaper {
         CompositionLocalProvider(
             LocalPalette provides LocalPalette.current.inDark(),
@@ -307,9 +311,9 @@ fun SearchField(
                     val p = progress.value
                     val shown = p.coerceIn(0f, 1f)
                     if (shown > 0f) drawRect(palette.dim(SEARCH_DIM * shown))
-                    // Until the field has been placed the glass is still the pill.
+                    // Until the field has been placed the glass is still the key.
                     val field = fieldAt.takeUnless { it.isEmpty } ?: from
-                    val at = if (stretch) pillToField(p.coerceIn(-OVERSHOOT, 1f + OVERSHOOT), from, field) else field
+                    val at = if (stretch) keyToField(p.coerceIn(-OVERSHOOT, 1f + OVERSHOOT), from, field) else field
                     if (themed) {
                         drawFieldFace(at, origin, fieldShape, fieldFace, fieldEdge, theme.edgeWidth.dp.toPx(), if (stretch) 1f else shown)
                     } else {
@@ -342,8 +346,8 @@ fun SearchField(
                         )
                     }
                     if (stretch) {
-                        val words = (1f - p / PILL_WORDS_GONE).coerceIn(0f, 1f)
-                        if (words > 0.004f) drawPillWords(at.center - origin, words, pillWords, magnifier, shadow, ink)
+                        val glyph = (1f - p / KEY_GLYPH_GONE).coerceIn(0f, 1f)
+                        if (glyph > 0.004f) drawKeyGlyph(at.center - origin, glyph, from.height * GLYPH_SHARE, magnifier, shadow, ink)
                     }
                 }
 
@@ -387,7 +391,26 @@ fun SearchField(
                             // A tap anywhere on the field is a tap in it, not outside it: the keyboard
                             // comes back up.
                             .then(if (live) Modifier.pointerInput(Unit) { detectTapGestures { runCatching { focus.requestFocus() } } } else Modifier)
-                            .graphicsLayer { alpha = wordsShown(progress.value, stretch) },
+                            .graphicsLayer { alpha = wordsShown(progress.value, stretch) }
+                            // While the glass stretches, its words show only inside it: from the key
+                            // at the end of the dock it sweeps across the field, and they come into
+                            // view as it covers them rather than ahead of it on the page.
+                            .then(
+                                if (stretch) {
+                                    Modifier.drawWithContent {
+                                        val field = fieldAt
+                                        if (field.isEmpty) {
+                                            drawContent()
+                                        } else {
+                                            val glass = keyToField(progress.value.coerceIn(-OVERSHOOT, 1f + OVERSHOOT), from, field)
+                                            val window = wordsWindow(glass, field)
+                                            clipRect(window.left, window.top, window.right, window.bottom) { this@drawWithContent.drawContent() }
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
                         if (live) Row(
                             Modifier
@@ -437,7 +460,7 @@ fun SearchField(
                                     },
                                 decorationBox = { inner ->
                                     Box(contentAlignment = Alignment.CenterStart) {
-                                        // The pill's own word, where it was going to be typed.
+                                        // The word Search, where it is going to be typed.
                                         if (query.isEmpty()) {
                                             Text(
                                                 "Search",
@@ -471,14 +494,14 @@ fun SearchField(
                         }
                     }
                     // Under the field: the keyboard as it comes up and goes, or with it down, room to put
-                    // the field's middle where the pill's is.
+                    // the field's middle where the key's is.
                     Spacer(
                         Modifier
                             .fillMaxWidth()
                             .keyboardRoom(
                                 keyboard = WindowInsets.ime,
                                 bars = WindowInsets.navigationBars,
-                                pillMiddle = if (from.isEmpty || screen.height <= 0) 0 else (screen.height - from.center.y).roundToInt(),
+                                keyMiddle = if (from.isEmpty || screen.height <= 0) 0 else (screen.height - from.center.y).roundToInt(),
                             ),
                     )
                 }
@@ -497,7 +520,7 @@ private fun SearchResults(
     query: String,
     apps: List<AppInfo>,
     shortcuts: List<AppShortcut>,
-    /** False while the field shrinks back into the pill: nothing in it is chosen on its way out. */
+    /** False while the field shrinks back into the key: nothing in it is chosen on its way out. */
     enabled: Boolean,
     iconShape: Shape,
     onOpenApp: (String) -> Unit,
@@ -575,7 +598,7 @@ private fun SearchResults(
 }
 
 /**
- * A white symbol with the names' [shadow] under it, as the pill's magnifier has: a copy of the symbol
+ * A white symbol with the names' [shadow] under it, as the key's magnifier has: a copy of the symbol
  * in the shadow's colour, as far down as the shadow falls, since a symbol cannot carry a text shadow.
  */
 @Composable
@@ -600,16 +623,16 @@ private fun ShadowedSymbol(symbol: ImageVector, size: Dp, shadow: Shadow?, ink: 
 
 /**
  * Under the field: the keyboard as it comes up and goes down, with a little air above it; with the
- * keyboard down, room enough to put the field's middle where the pill's is, [pillMiddle] pixels above
- * the foot of the screen, so the glass grows out of the pill to either side rather than first dipping
- * towards the dock; and never less than the gesture bar needs. The insets are read as this is
+ * keyboard down, room enough to put the field's middle where the key's is, [keyMiddle] pixels above
+ * the foot of the screen, so the glass grows out of the key along the dock rather than first rising
+ * or dipping; and never less than the gesture bar needs. The insets are read as this is
  * measured, so the keyboard moving it measures it again and composes nothing.
  */
-private fun Modifier.keyboardRoom(keyboard: WindowInsets, bars: WindowInsets, pillMiddle: Int): Modifier =
+private fun Modifier.keyboardRoom(keyboard: WindowInsets, bars: WindowInsets, keyMiddle: Int): Modifier =
     layout { measurable, constraints ->
         val air = FIELD_GAP.roundToPx()
-        val underPill = pillMiddle - FIELD_HEIGHT.roundToPx() / 2
-        val height = maxOf(keyboard.getBottom(this) + air, bars.getBottom(this) + air, underPill)
+        val underKey = keyMiddle - FIELD_HEIGHT.roundToPx() / 2
+        val height = maxOf(keyboard.getBottom(this) + air, bars.getBottom(this) + air, underKey)
             .coerceIn(0, constraints.maxHeight)
         val placeable = measurable.measure(Constraints.fixed(constraints.maxWidth, height))
         layout(placeable.width, placeable.height) { placeable.place(0, 0) }
@@ -628,7 +651,7 @@ private class FieldPaint {
     private var shadowsAt = -1f
     private var shadows: List<android.graphics.Paint> = emptyList()
 
-    /** The two shadows a pane of [size] casts ([shadowPaints]), as the pill's own glass casts them. */
+    /** The two shadows a pane of [size] casts ([shadowPaints]), as the key's own glass casts them. */
     fun shadows(look: GlassLook, size: Size, density: Float): List<android.graphics.Paint> {
         if (size != shadowsFor || look.opacity != shadowsAt) {
             shadows = shadowPaints(look, GlassMaterial.Clear, dark = true, density = density, pane = size)
@@ -641,7 +664,7 @@ private class FieldPaint {
 
 /**
  * The field in a theme whose panes are solid: its face and edge in the theme's corners, at [at] (in
- * the window's pixels) as the glass would be, from the pill's place to the field's.
+ * the window's pixels) as the glass would be, from the key's place to the field's.
  */
 private fun DrawScope.drawFieldFace(at: Rect, origin: Offset, shape: Shape, face: Color, edge: Color, edgeWidth: Float, alpha: Float) {
     if (at.width < 1f || at.height < 1f || alpha <= 0f) return
@@ -655,8 +678,8 @@ private fun DrawScope.drawFieldFace(at: Rect, origin: Offset, shape: Shape, face
 
 /**
  * The field's glass at [at], in the window, from a canvas whose top-left is at [origin]: the glow and
- * the shadows outside it, then the pane, exactly as `glass()` draws the pill, so that at either end of
- * the stretch it is the pill.
+ * the shadows outside it, then the pane, exactly as `glass()` draws the key, so that at either end of
+ * the stretch it is the key.
  */
 private fun DrawScope.drawFieldGlass(
     at: Rect,
@@ -677,7 +700,7 @@ private fun DrawScope.drawFieldGlass(
     if (pane.width < 1f || pane.height < 1f || look.opacity <= 0f) return
     val left = at.left - origin.x
     val top = at.top - origin.y
-    // A capsule, as the pill is: its ends half as round as it is tall.
+    // A capsule, its ends half as round as it is tall: round, as the key is, where it is as wide as tall.
     val radius = min(pane.width, pane.height) / 2f
     // The wallpaper's colour under it, for its glow, and for its veil where there is no lens.
     val wall = wallUnder(levels, at.topLeft, pane, screen, wallpaperOffset, savedWall)
@@ -720,30 +743,21 @@ private fun DrawScope.drawFieldGlass(
 }
 
 /**
- * The pill's magnifier and word round [centre], [alpha] of them, as the pill lays them out: the
- * magnifier, a gap, the word, the three as one line in the middle. A symbol cannot carry a text
- * shadow, so the magnifier's is a copy of it underneath, as the pill's is; the word's shadow fades
- * with it, which the shadow its style carries would not.
+ * The key's magnifier round [centre], [alpha] of it, [icon] pixels across as the key has it. A
+ * symbol cannot carry a text shadow, so its shadow is a copy of it underneath, as the key's is.
  */
-private fun DrawScope.drawPillWords(centre: Offset, alpha: Float, words: TextLayoutResult, magnifier: VectorPainter, shadow: Shadow?, ink: Color) {
-    val icon = PILL_ICON.toPx()
-    val gap = PILL_GAP.toPx()
-    val left = centre.x - (icon + gap + words.size.width) / 2f
-    val iconTop = centre.y - icon / 2f
+private fun DrawScope.drawKeyGlyph(centre: Offset, alpha: Float, icon: Float, magnifier: VectorPainter, shadow: Shadow?, ink: Color) {
+    if (icon < 1f) return
+    val left = centre.x - icon / 2f
+    val top = centre.y - icon / 2f
     if (shadow != null) {
-        translate(left + shadow.offset.x, iconTop + shadow.offset.y) {
+        translate(left + shadow.offset.x, top + shadow.offset.y) {
             with(magnifier) { draw(Size(icon, icon), alpha = alpha, colorFilter = ColorFilter.tint(symbolShadowColour(shadow))) }
         }
     }
-    translate(left, iconTop) {
+    translate(left, top) {
         with(magnifier) { draw(Size(icon, icon), alpha = alpha, colorFilter = ColorFilter.tint(ink)) }
     }
-    drawText(
-        textLayoutResult = words,
-        topLeft = Offset(left + icon + gap, centre.y - words.size.height / 2f),
-        alpha = alpha,
-        shadow = shadow?.let { it.copy(color = it.color.copy(alpha = it.color.alpha * alpha)) },
-    )
 }
 
 /** How much of the field's own words and cursor show, [p] of the way open: they come as the glass arrives. */
@@ -755,8 +769,8 @@ private fun resultsShown(p: Float, stretch: Boolean): Float =
     if (stretch) ((p - CONTENT_GONE) / (1f - CONTENT_GONE)).coerceIn(0f, 1f) else p.coerceIn(0f, 1f)
 
 /**
- * The glass on its way out of the pill: quick, and a little past the field before it settles. On its
- * way back the spring is a touch looser, so it wobbles once into the pill.
+ * The glass on its way out of the key: quick, and a little past the field before it settles. On its
+ * way back the spring is a touch looser, so it wobbles once into the key.
  */
 private val STRETCH = spring<Float>(dampingRatio = 0.74f, stiffness = 340f)
 private val SHRINK = spring<Float>(dampingRatio = 0.7f, stiffness = 400f)
@@ -767,10 +781,11 @@ private const val OVERSHOOT = 0.15f
 /** How far open the field is when its results have faded and are taken away, on its way back. */
 private const val CONTENT_GONE = 0.3f
 
-/** How far open the glass is when the pill's words in it have faded, and how they are set, as in the pill. */
-private const val PILL_WORDS_GONE = 0.3f
-private val PILL_ICON = 16.dp
-private val PILL_GAP = 6.dp
+/** How far open the glass is when the key's magnifier in it has faded. */
+private const val KEY_GLYPH_GONE = 0.3f
+
+/** How far open the glass still is, on its way back, when it has landed in the key. */
+private const val LANDS_AT = 0.02f
 
 /** How dark the home screen goes behind the field, at most. */
 private const val SEARCH_DIM = 0.45f

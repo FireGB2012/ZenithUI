@@ -124,10 +124,17 @@ object PageEffects {
     fun held(lite: Boolean, turning: Boolean, offset: Float): Boolean = lite && turning && abs(offset) < 1f
 
     /**
-     * How much of the active pill dot [index] has while the pager is at [position] (a page number,
+     * How much of the long page dot [index] has while the pager is at [position] (a page number,
      * with a fraction while turning): 1 for the page in view, shared between two dots in between.
      */
     fun dotWidth(position: Float, index: Int): Float = (1f - abs(position - index)).coerceIn(0f, 1f)
+
+    /**
+     * How much dot [index] and the next are joined while the pager is at [position], as the long dot
+     * flows from one to the other like a drop: not at all at rest, wholly half way, where they are
+     * one long drop, and less as it draws itself over and lets go.
+     */
+    fun dotNeck(position: Float, index: Int): Float = 4f * dotWidth(position, index) * dotWidth(position, index + 1)
 
     /**
      * How much of dot [index] is there while the row is growing or shrinking to [dots] of them (a
@@ -135,6 +142,13 @@ object PageEffects {
      * in the row, less for the last one on its way in or out, 0 for one that is not there.
      */
     fun dotPresence(dots: Float, index: Int): Float = (dots - index).coerceIn(0f, 1f)
+
+    /**
+     * How much of the row of page dots is shown with [dots] pages (a count, with a fraction while a
+     * page is being added or taken away): none for a single page, which has nothing to tell apart,
+     * and the whole row from two, coming in with the second page's dot as it grows.
+     */
+    fun dotsShown(dots: Float): Float = (dots - 1f).coerceIn(0f, 1f)
 
     /**
      * Where the pill under a row of [count] options of equal width lies, from its left edge to its

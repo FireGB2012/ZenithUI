@@ -142,6 +142,32 @@ class PageEffectTest {
     }
 
     @Test
+    fun `the long dot flows into the next joined by a neck that thins and lets go`() {
+        // At rest no two dots are joined.
+        for (index in 0 until 4) assertEquals(0f, PageEffects.dotNeck(2f, index), 0f)
+        // Half way from the second page to the third the two are wholly joined...
+        assertEquals(1f, PageEffects.dotNeck(1.5f, 1), 0.0001f)
+        // ...a quarter of the way, partly, and no other two dots are.
+        assertEquals(0.75f, PageEffects.dotNeck(1.25f, 1), 0.0001f)
+        assertEquals(0f, PageEffects.dotNeck(1.25f, 0), 0f)
+        assertEquals(0f, PageEffects.dotNeck(1.25f, 2), 0f)
+        // The same both ways.
+        assertEquals(PageEffects.dotNeck(1.25f, 1), PageEffects.dotNeck(1.75f, 1), 0.0001f)
+    }
+
+    @Test
+    fun `one page shows no dots, and a second brings the row in with its dot`() {
+        // A single page has nothing to tell apart: the band is left empty.
+        assertEquals(0f, PageEffects.dotsShown(1f), 0f)
+        assertEquals(0f, PageEffects.dotsShown(0f), 0f)
+        // A second page on its way brings the whole row in as its dot grows...
+        assertEquals(0.4f, PageEffects.dotsShown(1.4f), 0.0001f)
+        // ...and from two pages on the row is wholly there.
+        assertEquals(1f, PageEffects.dotsShown(2f), 0f)
+        assertEquals(1f, PageEffects.dotsShown(5.5f), 0f)
+    }
+
+    @Test
     fun `carousel turns each page to face the middle and draws it in`() {
         val left = at("carousel", 0.5f)
         val right = at("carousel", -0.5f)

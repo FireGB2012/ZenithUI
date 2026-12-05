@@ -1727,9 +1727,10 @@ private fun SuperAppTile(key: String, label: String, frame: PxRect, showLabel: B
                 .size(with(density) { frame.width.toDp() }, with(density) { frame.height.toDp() })
                 .launchOrigin(key)
                 .homePlace(key)
-                // Jelly, as every icon on a page is, whatever Pressing says. Its picture is never
-                // glass, so a ring of light from the wallpaper puts a gleam on it as it passes.
-                .jellyIcon(SuperIconShape)
+                // Jelly, as every icon on a page is, whatever Pressing says, and taking the app back
+                // as it closes into it. Its picture is never glass, so a ring of light from the
+                // wallpaper puts a gleam on it as it passes.
+                .jellyIcon(SuperIconShape, landing = key)
                 .ringGleam(SuperIconShape),
         )
         if (showLabel) {
@@ -1822,9 +1823,10 @@ fun AppTile(
                 .then(if (frame != null) Modifier.padding(start = with(density) { frame.left.toDp() }) else Modifier)
                 .launchOrigin(key)
                 .then(if (frame != null) Modifier.homePlace(key) else Modifier)
-                // On a home page an icon is jelly, whatever Pressing says, and gleams as a ring of light
-                // from the wallpaper passes; in the drawer and a folder's panel it keeps Pressing.
-                .then(if (frame != null) Modifier.jellyIcon(shape).iconGleam(shape) else Modifier.pressBounce())
+                // On a home page an icon is jelly, whatever Pressing says, takes the app back with it as
+                // the app closes into it, and gleams as a ring of light from the wallpaper passes; in the
+                // drawer and a folder's panel it keeps Pressing.
+                .then(if (frame != null) Modifier.jellyIcon(shape, landing = key).iconGleam(shape) else Modifier.pressBounce())
                 // On a home page, out of sight while a closing app's card is on its way to it; its name stays.
                 .then(if (frame != null) Modifier.graphicsLayer { alpha = AppLanding.iconAlphaFor(key) } else Modifier),
         )
@@ -1869,8 +1871,8 @@ fun ShortcutTile(
                 .size(iconSize)
                 .launchOrigin(item.key)
                 .then(if (frame != null) Modifier.homePlace(item.key) else Modifier)
-                // Jelly on a home page, as an app's icon is.
-                .then(if (frame != null) Modifier.jellyIcon(shape).iconGleam(shape) else Modifier.pressBounce()),
+                // Jelly on a home page, as an app's icon is, taking the app back as it closes into it.
+                .then(if (frame != null) Modifier.jellyIcon(shape, landing = item.key).iconGleam(shape) else Modifier.pressBounce()),
         ) {
             AppIcon(key = item.key, label = item.label, size = iconSize, shape = shape)
             if (owner != null) {
@@ -2539,6 +2541,29 @@ internal class SlotArrangement(private val lefts: List<Int>) : Arrangement.Horiz
 }
 
 /**
+ * An empty dock's row: the words asking for an app in the middle of the slab, from its edge at
+ * [slabLeft] up to the Search key, and the key at [keyLeft], both from the screen's left edge and
+ * mirrored right to left as [SlotArrangement] is. [room] is how wide the words may be.
+ */
+internal class EmptyDockArrangement(private val slabLeft: Int, private val keyLeft: Int) : Arrangement.Horizontal {
+    val room: Int get() = (keyLeft - slabLeft - 2 * WORDS_MARGIN_PX).coerceAtLeast(0)
+
+    override fun Density.arrange(totalSize: Int, sizes: IntArray, layoutDirection: LayoutDirection, outPositions: IntArray) {
+        val words = sizes.getOrElse(0) { 0 }
+        val lefts = intArrayOf((slabLeft + (keyLeft - slabLeft - words) / 2).coerceAtLeast(slabLeft), keyLeft)
+        for (i in sizes.indices) {
+            val left = lefts.getOrElse(i) { keyLeft }
+            outPositions[i] = if (layoutDirection == LayoutDirection.Ltr) left else totalSize - left - sizes[i]
+        }
+    }
+
+    private companion object {
+        /** Kept clear between the words and the slab's end, and the words and the key, in pixels. */
+        const val WORDS_MARGIN_PX = 24
+    }
+}
+
+/**
  * The dock: a slab of clear glass floating just in from the edges of the screen, its corners as
  * round as an iPhone's, with apps on it and no names under them. Apps arrive by being dragged onto
  * it from the home screen, and once there they are rearranged the same way: hold one, slide it
@@ -2546,10 +2571,15 @@ internal class SlotArrangement(private val lefts: List<Int>) : Arrangement.Horiz
  * Holding without moving still opens the app's menu. Something carried over it from the page makes
  * it swell a little, to say that letting go there puts it in.
  *
- * Glass and Floating are both the slab. Across the screen, its apps share out the page's width, so
- * with one for each column each stands under the icons above it; Floating closes up round fewer
- * than four. Icons only puts the apps on the wallpaper with no glass behind them. See
- * [HomeGeometry.dockSlabWidth] and [HomeGeometry.dockIconX].
+ * Search is the dock's last place: a round key of clear glass after its apps ([SearchKey]), a little
+ * smaller than they are, which opens search. It is always there, with no apps in the dock too, and
+ * it is never moved, picked up or taken off.
+ *
+ * Glass and Floating are both the slab. Across the screen, its apps and the key share out the
+ * page's width, so with one for each column each stands under the icons above it; with an app for
+ * each column and the key they close up along the slab, a little smaller ([HomeGeometry.dockPacks]).
+ * Floating closes up round fewer than four. Icons only puts the apps and the key on the wallpaper
+ * with no glass behind them. See [HomeGeometry.dockSlabWidth] and [HomeGeometry.dockIconX].
  */
 @Composable
 fun DockBar(
@@ -2597,6 +2627,12 @@ fun DockBar(
      * stays where it is on screen while the dock moves.
      */
     tracking: (() -> Unit)? = null,
+    /** The Search key was tapped. */
+    onSearch: () -> Unit = {},
+    /** Where the Search key is laid out, for the search field to stretch out of and back into. */
+    onSearchPlaced: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = {},
+    /** Whether the Search key is not to be drawn now, its glass out in the search field: read while drawing. */
+    searchHidden: () -> Boolean = { false },
 ) {
     val haptics = LocalHapticFeedback.current
     val reduced = LocalMotionLevel.current.reduced
@@ -2618,10 +2654,6 @@ fun DockBar(
     val drops = remember { HashMap<String, Int>() }
     val density = LocalDensity.current
     val style = settings.dockStyle
-    // The page's icon size, or a little smaller when more apps than columns have to share the dock.
-    val iconPx = geometry?.dockIcon(keys.size) ?: with(density) { STANDARD_ICON_SIZE.roundToPx() }
-    val iconSize = with(density) { iconPx.toDp() }
-    val iconSizePx = iconPx.toFloat()
     // Closed up round fewer than four, the apps stand somewhere other than across the screen, and
     // going from one to the other is a move like any other, seen from where they were.
     val hugs = HomeGeometry.dockHugs(style, keys.size)
@@ -2640,7 +2672,6 @@ fun DockBar(
     // The gesture below is set up once and outlives recompositions, so everything it asks at the
     // moment of release is read from live state through these, never from values captured then.
     val currentKeys by rememberUpdatedState(keys)
-    val currentIconPx by rememberUpdatedState(iconPx)
     val currentOnReorder by rememberUpdatedState(onReorder)
     val currentOnDragOut by rememberUpdatedState(onDragOut)
     val currentHold by rememberUpdatedState(hold)
@@ -2682,10 +2713,16 @@ fun DockBar(
     ) {
         val wide = constraints.maxWidth
         val currentWide by rememberUpdatedState(wide)
-        // Where each app stands, from the screen's left edge. Before a page has been measured there
-        // are no lines to go by, and the apps are simply spread out.
+        // The page's icon size, or a little smaller once the apps and the Search key are more than
+        // the columns and close up along the slab.
+        val iconPx = geometry?.dockIcon(keys.size, wide) ?: with(density) { STANDARD_ICON_SIZE.roundToPx() }
+        val iconSize = with(density) { iconPx.toDp() }
+        val iconSizePx = iconPx.toFloat()
+        val currentIconPx by rememberUpdatedState(iconPx)
+        // Where each app stands, from the screen's left edge, and after them the Search key's place.
+        // Before a page has been measured there are no lines to go by, and they are simply spread out.
         val lefts = remember(geometry, style, keys.size, wide) {
-            geometry?.let { g -> List(keys.size) { g.dockIconX(style, it, keys.size, wide) } }
+            geometry?.let { g -> List(keys.size + 1) { g.dockIconX(style, it, keys.size, wide) } }
         }
         val currentLefts by rememberUpdatedState(lefts)
         val arrangement = remember(lefts) { lefts?.let { SlotArrangement(it) } }
@@ -2772,10 +2809,15 @@ fun DockBar(
                 ),
         ) {
             if (paned) DockSlab(width = { slab.value }, light = light, tracking = tracking)
+            // Empty, the words asking for an app stand in the middle of the slab up to the key.
+            val emptyArrangement = remember(lefts, wide) {
+                lefts?.let { EmptyDockArrangement(slabLeft = (wide - HomeGeometry.dockSlabWidth("glass", 0, wide, 0, density.density)) / 2, keyLeft = it.last()) }
+            }
             Row(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = when {
-                    keys.isEmpty() -> Arrangement.Center
+                    keys.isEmpty() && emptyArrangement != null -> emptyArrangement
+                    keys.isEmpty() -> Arrangement.SpaceEvenly
                     arrangement != null -> arrangement
                     else -> Arrangement.SpaceEvenly
                 },
@@ -2796,7 +2838,10 @@ fun DockBar(
                                 else labelShadow(onWallpaper = true, legacyShadow = LocalLabelStyle.current.shadow, density = density.density),
                             )
                         ),
-                        modifier = Modifier.padding(vertical = 10.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier
+                            .padding(vertical = 10.dp)
+                            .widthIn(max = with(density) { (emptyArrangement?.room ?: wide).toDp() }),
                     )
                 }
                 keys.forEachIndexed { index, key ->
@@ -3034,8 +3079,9 @@ fun DockBar(
                                 )
                                 .launchOrigin(key)
                                 .homePlace(key, dock = true)
-                                // Jelly, as the icons on the page are, whatever Pressing says.
-                                .jellyIcon(iconShape)
+                                // Jelly, as the icons on the page are, whatever Pressing says, and
+                                // taking the app back as it closes into it.
+                                .jellyIcon(iconShape, landing = key)
                                 .iconGleam(iconShape)
                                 .graphicsLayer {
                                     // A dock app that has just been closed lands back into its place.
@@ -3055,6 +3101,37 @@ fun DockBar(
                         )
                     }
                     }
+                }
+                // Search, the round key in the dock's last place, after the apps. It moves to its new
+                // place as the apps come and go, as they do, and stands still while they are edited.
+                val keyLeft = lefts?.lastOrNull()
+                val keyAt = remember { Animatable(keyLeft?.toFloat() ?: 0f) }
+                LaunchedEffect(keyLeft) {
+                    if (keyLeft == null) return@LaunchedEffect
+                    if (reduced || keyAt.value == 0f) keyAt.snapTo(keyLeft.toFloat())
+                    else keyAt.animateTo(keyLeft.toFloat(), spring(dampingRatio = 0.8f, stiffness = 380f))
+                }
+                val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                val keyFresh = remember { animateEntrance }
+                Box(
+                    Modifier
+                        .size(iconSize)
+                        .then(if (keyFresh) Modifier.appearIn(delayMillis = 90 + staggerDelay(keys.size), riseFrom = 26f) else Modifier)
+                        .graphicsLayer {
+                            val target = keyLeft ?: return@graphicsLayer
+                            translationX = (keyAt.value - target) * (if (rtl) -1f else 1f)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SearchKey(
+                        size = with(density) { HomeGeometry.dockKey(iconPx).toDp() },
+                        onOpen = onSearch,
+                        enabled = !editing,
+                        tracking = tracking,
+                        modifier = Modifier
+                            .onGloballyPositioned { onSearchPlaced(it) }
+                            .drawWithContent { if (!searchHidden()) drawContent() },
+                    )
                 }
             }
             // Over the dock, where each popping app was last seen: a quick swell, and its bubble bursts.

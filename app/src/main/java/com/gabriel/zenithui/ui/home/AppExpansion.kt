@@ -77,6 +77,12 @@ data class AppExpansion(
      * as it shrinks, so the app is seen coming out of its icon and going back into it.
      */
     val picture: ImageBitmap? = null,
+    /**
+     * Drawn as a pane of Zenith's glass in the icon's own colour, as an app goes home, instead of the
+     * way apps open here: the card an app closes on, and one turned round on its way home, which
+     * keeps its look rather than jumping to another.
+     */
+    val inGlass: Boolean = false,
 )
 
 /**
@@ -115,8 +121,8 @@ data class CardLook(
  * built into the phone move another app's window, so Zenith draws the motion itself: a card in the
  * icon's own colour, carrying the icon, between the icon's place ([progress] 0) and the whole
  * screen ([progress] 1). Its middle travels across and down on springs of its own ([x] and [y]),
- * which is what lets it take a curve. The card only draws; whoever owns the springs decides where
- * it goes.
+ * which is what lets it take a curve. Going home, it is a pane of Zenith's glass in that colour
+ * ([AppExpansion.inGlass]). The card only draws; whoever owns the springs decides where it goes.
  */
 @Composable
 fun AppLaunchCard(
@@ -132,25 +138,11 @@ fun AppLaunchCard(
     /** While an app is opening the card catches taps, so tapping it sends the app back. */
     catchTaps: Boolean,
     onTap: () -> Unit,
-    /** How solid the whole card is, read while drawing: a closing card comes in, and one with nowhere to go fades out. */
+    /**
+     * How solid the whole card is, read while drawing: a closing card comes in, one with nowhere to
+     * go fades out, and one its icon has taken melts into it.
+     */
     fade: () -> Float = { 1f },
-    /**
-     * How squashed it is, read while drawing: a closing card landing in its icon is that much wider
-     * and flatter for a moment, and springs back to its shape (see LaunchMotion.frame).
-     */
-    squash: () -> Float = { 0f },
-    /**
-     * Closing, as Void's does: the icon is drawn as wide as the card, cut to it, a ghost of itself
-     * while the card fills the screen and solid by the time it is small (see CloseRules.ghostAlpha),
-     * instead of the logo an app's own opening screen shows.
-     */
-    ghost: Boolean = false,
-    /**
-     * How far the home screen under it is zoomed about the middle of its foot, read while drawing:
-     * coming back with a closing card, the card goes into its icon where the icon is drawn on the
-     * way, and moves with it (see CloseRules.fromFoot). 1, at rest, for every other card.
-     */
-    homeZoom: () -> Float = { 1f },
 ) {
     val palette = LocalPalette.current
     val icon = card.icon
@@ -170,7 +162,7 @@ fun AppLaunchCard(
     var origin by remember { mutableStateOf(Offset.Zero) }
     val clip = remember { Path() }
     // The lens every pane shares: an app opening does not have to compile one of its own first.
-    val lens = sharedLens(if (glass) levels else null)
+    val lens = sharedLens(if (glass || card.inGlass) levels else null)
     val outline = remember { android.graphics.Path() }
     val shade = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
     val layer = remember { android.graphics.Paint() }
@@ -184,9 +176,8 @@ fun AppLaunchCard(
             ),
     ) {
         val p = progress().coerceIn(0f, 1.06f)
-        // At the icon a card is nothing to draw, except a closing one, which is the icon by then:
-        // squashed as it lands, and giving way to the icon under it.
-        if (p <= 0.002f && !ghost) return@Canvas
+        // At the icon a card is nothing to draw: the icon itself is there.
+        if (p <= 0.002f) return@Canvas
         val solid = fade().coerceIn(0f, 1f)
         if (solid <= 0.003f) return@Canvas
         // Faded as one, so the colour under the picture never shows through it on the way.
@@ -197,7 +188,7 @@ fun AppLaunchCard(
         }
         try {
             drawFrame@ run {
-                val from = CloseRules.fromFoot(card.from, homeZoom(), size.width, size.height)
+                val from = card.from
                 val wide = card.wideIcon
                 // An icon's own rounding at the start, the phone's screen corners at the end. A super icon
                 // starts from its own flatter rounding, so the card leaves it without a jump.
@@ -210,7 +201,6 @@ fun AppLaunchCard(
                     x().coerceIn(-0.2f, 1.2f), y().coerceIn(-0.2f, 1.2f), p,
                     look.arc.toPx(),
                     startRadius, look.corner.toPx(),
-                    squash = squash(),
                 )
                 val left = frame.left
                 val top = frame.top
@@ -243,24 +233,42 @@ fun AppLaunchCard(
                         canvas.restore()
                     }
                 }
-                if (glass) {
+                if (glass || card.inGlass) {
                     val amount = p.coerceIn(0f, 1f)
                     val roundRect = RoundRect(0f, 0f, cardSize.width, cardSize.height, corners)
                     clip.reset()
                     clip.addRoundRect(roundRect)
-                    // The same glass as every pane on the home screen, gaining body as it grows so the
-                    // app arriving on top of it reads cleanly. It always stands on the wallpaper, so it is
-                    // the same clear glass in Light and in Dark.
-                    val look = glassLook(
-                        material = GlassMaterial.Regular,
-                        strength = glassStrength,
-                        solid = 0.15f + 0.35f * amount,
-                        opacity = 1f,
-                        dark = true,
-                        tint = colours.veil,
-                        onWallpaper = true,
-                        colours = colours,
-                    ).tuned(tuning)
+                    val look = if (card.inGlass) {
+                        // Going home: Zenith's tinted glass in the app's own colour, the wallpaper bending
+                        // through it and its rim catching the light. Its coat is thick while it fills the
+                        // screen, so it reads as the app, and thins as it shrinks, so the app turns back
+                        // into glass on its way into its icon (CloseRules.coatAt).
+                        glassLook(
+                            material = GlassMaterial.Regular,
+                            strength = glassStrength,
+                            solid = 0.5f,
+                            opacity = 1f,
+                            dark = true,
+                            tint = fill,
+                            tinted = true,
+                            onWallpaper = true,
+                            colours = colours,
+                        ).tuned(tuning).let { it.copy(wash = fill.copy(alpha = CloseRules.coatAt(amount))) }
+                    } else {
+                        // The same glass as every pane on the home screen, gaining body as it grows so the
+                        // app arriving on top of it reads cleanly. It always stands on the wallpaper, so it
+                        // is the same clear glass in Light and in Dark.
+                        glassLook(
+                            material = GlassMaterial.Regular,
+                            strength = glassStrength,
+                            solid = 0.15f + 0.35f * amount,
+                            opacity = 1f,
+                            dark = true,
+                            tint = colours.veil,
+                            onWallpaper = true,
+                            colours = colours,
+                        ).tuned(tuning)
+                    }
                     translate(left, top) {
                         clipPath(clip) {
                             drawLiquidGlass(
@@ -300,31 +308,7 @@ fun AppLaunchCard(
                 }
 
                 val bitmap = icon
-                if (bitmap != null && ghost) {
-                    // Closing: the icon blown up to the card's width and cut to it, a ghost of itself while
-                    // the card fills the screen, solid as it gets small, and the card is its icon again
-                    // when it gets there. A flattened card shows the middle of it. Over a super icon's own
-                    // picture it gives way to it near the end, as the logo does.
-                    val wideAlpha = if (wide != null) ((p - 0.15f) / 0.35f).coerceIn(0f, 1f) else 1f
-                    val ghostAlpha = CloseRules.ghostAlpha(p) * wideAlpha
-                    if (ghostAlpha > 0.003f) {
-                        val side = CloseRules.ghostSide(right - left, p)
-                        val centreX = (left + right) / 2f
-                        val centreY = (top + bottom) / 2f
-                        clip.reset()
-                        clip.addRoundRect(RoundRect(left, top, right, bottom, corners))
-                        clipPath(clip) {
-                            drawImage(
-                                image = bitmap,
-                                srcOffset = IntOffset.Zero,
-                                srcSize = IntSize(bitmap.width, bitmap.height),
-                                dstOffset = IntOffset((centreX - side / 2f).roundToInt(), (centreY - side / 2f).roundToInt()),
-                                dstSize = IntSize(side.roundToInt().coerceAtLeast(1), side.roundToInt().coerceAtLeast(1)),
-                                alpha = ghostAlpha,
-                            )
-                        }
-                    }
-                } else if (bitmap != null) {
+                if (bitmap != null) {
                     // The logo grows more slowly than the card, easing towards the size an app's own opening
                     // screen shows it at, so the hand-over to the app is seamless.
                     val startSide = if (wide != null) from.minDimension * 0.62f else from.minDimension
@@ -372,6 +356,9 @@ fun AppLaunchCard(
 
 private fun mix(from: Float, to: Float, amount: Float) = from + (to - from) * amount
 
+/** How near its size an icon's jelly has to be to count as back, as a share of it: under half a pixel on the biggest icon. */
+private const val GULP_REST = 0.002f
+
 /**
  * The app that has just been closed, so its icon can land back in its place the way One UI's does:
  * it arrives a little large and faint and settles with a small bounce while the home screen comes
@@ -397,8 +384,17 @@ object AppLanding {
     private var swelling by mutableStateOf<String?>(null)
     private val swell = Animatable(0f)
 
-    /** Whether an icon is landing or swelling now: the home screen is not at rest while one is. */
-    val busy: Boolean get() = key != null || swelling != null || held != null
+    /**
+     * An icon taking a closing app back from its card ([gulp]): pressed in by its jelly, below 0, and
+     * springing back a little past its size. How far in it goes at the most is kept for its light.
+     */
+    private var gulping by mutableStateOf<String?>(null)
+    private val gulp = Animatable(0f)
+    private var gulpDepth = 0f
+    private var gulpTurn = 0
+
+    /** Whether an icon is landing, swelling or taking an app back now: the home screen is not at rest while one is. */
+    val busy: Boolean get() = key != null || swelling != null || held != null || gulping != null
 
     /** Hides [key]'s icon until it lands, or shows whichever was hidden again with null. */
     fun hold(key: String?) {
@@ -444,6 +440,42 @@ object AppLanding {
         }
     }
 
+    /**
+     * [key]'s icon takes back the app closing into it, as its card all but fills it: its jelly
+     * presses it in as far as [depth] of its size and lets it spring back on a spring of
+     * [stiffness] and [damping], a little past its size and still, lighting up as far as it is
+     * pressed in ([lightFor]), as an icon on the home screen does under a finger. It is sent off at
+     * speed from its own size, never made smaller and let go, so there is no jump; and it comes to
+     * rest within half a pixel, so it is never seen to snap back either.
+     */
+    suspend fun gulp(key: String, depth: Float, stiffness: Float, damping: Float) {
+        if (depth <= 0f) return
+        val turn = ++gulpTurn
+        gulpDepth = depth
+        gulping = key
+        try {
+            gulp.snapTo(0f)
+            gulp.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = damping, stiffness = stiffness, visibilityThreshold = GULP_REST),
+                initialVelocity = LaunchMotion.knockVelocity(-depth, stiffness, damping),
+            )
+        } finally {
+            // One taken over by another app going home keeps going: only the last lets go.
+            if (gulpTurn == turn) gulping = null
+        }
+    }
+
+    /**
+     * How large [itemKey]'s icon itself is drawn, apart from its name, as it takes a closing app
+     * back ([gulp]): read while drawing, by the icon's jelly (jellyIcon), so its light and any finger
+     * on it squish with it.
+     */
+    fun iconScaleFor(itemKey: String): Float = if (itemKey == gulping) 1f + gulp.value else 1f
+
+    /** How brightly [itemKey]'s icon lights up as it takes a closing app back: see CloseRules.gulpLight. Read while drawing. */
+    fun lightFor(itemKey: String): Float = if (itemKey == gulping) CloseRules.gulpLight(gulp.value, gulpDepth) else 0f
+
     /** How large [itemKey]'s icon should be drawn right now. Read while drawing. */
     fun scaleFor(itemKey: String): Float {
         val landing = if (itemKey != key) 1f else fromScale - (fromScale - 1f) * progress.value
@@ -452,8 +484,8 @@ object AppLanding {
 
     /**
      * How solid: back to full a little before it has finished settling. An item that shows its
-     * name under its icon ([iconOnly]) keeps it while the icon is held: only the icon waits for
-     * the card ([iconAlphaFor]), as Void's does.
+     * name under its icon ([iconOnly]) keeps it while the icon is held, so the name is where the
+     * app is going: only the icon waits for the card ([iconAlphaFor]).
      */
     fun alphaFor(itemKey: String, iconOnly: Boolean = false): Float = when {
         itemKey == held -> if (iconOnly) 1f else 0f
@@ -472,8 +504,20 @@ object AppLanding {
  * while drawing, and reading it there is what moves them without recomposing anything.
  */
 object HomeRipple {
-    /** Where it spreads from, in the home screen's own coordinates. */
-    var origin by mutableStateOf(Offset.Unspecified)
+    /** Where it spreads from, in the home screen's own coordinates. Set here, it spreads from a point. */
+    var origin: Offset
+        get() = spreadsFrom
+        set(value) {
+            spreadsFrom = value
+            still = Size.Zero
+        }
+    private var spreadsFrom by mutableStateOf(Offset.Unspecified)
+
+    /**
+     * How far out from [origin] the thing it spreads from reaches, each way: a knock comes from an
+     * icon ([knock]), which is not knocked about by its own knock (LaunchMotion.pushFrom).
+     */
+    private var still by mutableStateOf(Size.Zero)
 
     /** How far away the push has fallen to a little over half, in pixels. */
     var reach by mutableFloatStateOf(1f)
@@ -487,12 +531,14 @@ object HomeRipple {
     val swinging: Boolean get() = wave.isRunning
 
     /**
-     * Knocks the icons round [from] back as far as [px] and lets them swing home, on a spring of
-     * [stiffness] and [damping]. They are sent off at speed from where they stand rather than
-     * moved and let go, so there is no jump at the start of it.
+     * Knocks the icons round the icon (or folder) at [from] back as far as [px] and lets them swing
+     * home, on a spring of [stiffness] and [damping]; the icon itself stays where it is. They are
+     * sent off at speed from where they stand rather than moved and let go, so there is no jump at
+     * the start of it.
      */
-    suspend fun knock(from: Offset, px: Float, stiffness: Float, damping: Float) {
-        origin = from
+    suspend fun knock(from: Rect, px: Float, stiffness: Float, damping: Float) {
+        origin = from.center
+        still = Size(from.width / 2f, from.height / 2f)
         wave.snapTo(0f)
         wave.animateTo(
             targetValue = 0f,
@@ -511,7 +557,8 @@ object HomeRipple {
         val amount = (push?.invoke() ?: 0f) + wave.value
         if (amount == 0f) return Offset.Zero
         val at = centre()
-        val (dx, dy) = LaunchMotion.push(at.x - from.x, at.y - from.y, amount, reach)
+        val reaches = still
+        val (dx, dy) = LaunchMotion.pushFrom(at.x - from.x, at.y - from.y, reaches.width, reaches.height, amount, reach)
         return Offset(dx, dy)
     }
 }

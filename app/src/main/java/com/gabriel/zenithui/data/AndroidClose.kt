@@ -40,8 +40,8 @@ import kotlin.math.roundToLong
  * 0.15 s. The wallpaper shows alone for a moment, then a still picture of Zenith, taken from what
  * it is drawing then, fades in, and Zenith's own frames take over only 0.52 to 0.62 s after it was
  * resumed. So there the card goes up at once and waits, full size, for the wait to be over
- * ([Plan.cardFirst]): the still picture is the app back on the screen, as Void's is, and the card
- * is seen leaving it for its icon. One UI also asks where the icon is ([GestureHandshake]), and
+ * ([Plan.cardFirst]): the still picture is the app back on the screen, and the card is seen
+ * leaving it for its icon. One UI also asks where the icon is ([GestureHandshake]), and
  * then closes the app its own way all the same ([followsHandshake]).
  */
 object AndroidClose {

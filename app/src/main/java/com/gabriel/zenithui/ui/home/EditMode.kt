@@ -75,7 +75,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.gabriel.zenithui.data.HomeGeometry
 import com.gabriel.zenithui.ui.common.LocalMotionLevel
 import com.gabriel.zenithui.ui.common.Motion
 import com.gabriel.zenithui.ui.common.rememberTick
@@ -110,18 +109,22 @@ private fun onActionColour(): Color {
 
 /** The bar's own size: as tall as this, and at least this wide, wider with more pages to show. */
 private val BAR_HEIGHT = 48.dp
+
+/** The small capsule of glass the bar grows out of in the page dots' place, and shrinks back into. */
+private val BAR_SEED_HEIGHT = 32.dp
+private val BAR_SEED_WIDTH = 108.dp
 private val BAR_BUTTON = 36.dp
 
 /** How wide the bar is for [pages] pages, in dp, before the screen has its say. */
 internal fun editBarWidthDp(pages: Int): Float = maxOf(300f, 220f + pages * 14f)
 
 /**
- * Edit mode's controls, at your thumb: one bar of glass just above the dock, stretched out of the
- * Search pill as the search field is. "+" adds a widget, the brush opens Customise, the dots are the
- * pages (tap for all of them), and the blue Done ends it. The status bar is left alone.
+ * Edit mode's controls, at your thumb: one bar of glass just above the dock, in the page dots'
+ * place. "+" adds a widget, the brush opens Customise, the dots are the pages (tap for all of them),
+ * and the blue Done ends it. The status bar is left alone.
  *
- * It grows out of the pill's own size and shrinks back to it, on a spring, with its buttons arriving
- * one after another; with movement reduced it fades. It stands on the wallpaper, so its glass is the
+ * It grows out of a small capsule of glass where the dots were and shrinks back into it, on a spring,
+ * with its buttons arriving one after another; with movement reduced it fades. It stands on the wallpaper, so its glass is the
  * same in Light and in Dark.
  */
 @Composable
@@ -144,15 +147,14 @@ internal fun EditBar(
         else grown.animateTo(if (visible) 1f else 0f, spring(dampingRatio = if (visible) 0.72f else 1f, stiffness = 360f))
     }
     if (!visible && grown.value <= 0.01f) return
-    val pill = HomeGeometry.SEARCH_PILL_HEIGHT_DP.dp
     Box(
         modifier
             .layout { measurable, constraints ->
-                // From the pill's size to the bar's: laid out again as it grows, composing nothing.
+                // From the capsule's size to the bar's: laid out again as it grows, composing nothing.
                 val t = if (reduced) 1f else grown.value
                 val full = editBarWidthDp(pageCount).dp.toPx().coerceAtMost(constraints.maxWidth - 32.dp.toPx())
-                val width = (108.dp.toPx() + (full - 108.dp.toPx()) * t).roundToInt().coerceAtLeast(1)
-                val height = (pill.toPx() + (BAR_HEIGHT.toPx() - pill.toPx()) * t).roundToInt().coerceAtLeast(1)
+                val width = (BAR_SEED_WIDTH.toPx() + (full - BAR_SEED_WIDTH.toPx()) * t).roundToInt().coerceAtLeast(1)
+                val height = (BAR_SEED_HEIGHT.toPx() + (BAR_HEIGHT.toPx() - BAR_SEED_HEIGHT.toPx()) * t).roundToInt().coerceAtLeast(1)
                 val placeable = measurable.measure(Constraints.fixed(width, height))
                 layout(width, height) { placeable.place(0, 0) }
             }

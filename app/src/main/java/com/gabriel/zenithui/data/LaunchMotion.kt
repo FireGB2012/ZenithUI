@@ -1,6 +1,7 @@
 package com.gabriel.zenithui.data
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.exp
 import kotlin.math.hypot
@@ -27,10 +28,6 @@ object LaunchMotion {
      * and 1 at the screen, and each free to run a little past either end as a spring does. The
      * path bows upward by [arc] pixels at its half way point, and not at all at either end, so
      * the card still starts exactly on the icon and ends exactly on the screen.
-     *
-     * [squash] is a closing card landing in its icon: that much wider than it would be and that
-     * much flatter, about its middle, and narrower and taller when it is under 0 as it springs back
-     * past its shape. Never more than [MOST_SQUASH] either way.
      */
     fun frame(
         fromLeft: Float, fromTop: Float, fromRight: Float, fromBottom: Float,
@@ -38,12 +35,10 @@ object LaunchMotion {
         x: Float, y: Float, size: Float,
         arc: Float,
         startRadius: Float, endRadius: Float,
-        squash: Float = 0f,
     ): Frame {
         val grown = size.coerceAtLeast(0f)
-        val flat = squash.coerceIn(-MOST_SQUASH, MOST_SQUASH)
-        val width = mix(fromRight - fromLeft, screenWidth, grown) * (1f + flat)
-        val height = mix(fromBottom - fromTop, screenHeight, grown) * (1f - flat)
+        val width = mix(fromRight - fromLeft, screenWidth, grown)
+        val height = mix(fromBottom - fromTop, screenHeight, grown)
         val travelled = ((x + y) / 2f).coerceIn(0f, 1f)
         val centreX = mix((fromLeft + fromRight) / 2f, screenWidth / 2f, x)
         val centreY = mix((fromTop + fromBottom) / 2f, screenHeight / 2f, y) - arc * sin(PI.toFloat() * travelled)
@@ -55,9 +50,6 @@ object LaunchMotion {
             radius = mix(startRadius, endRadius, grown.coerceAtMost(1f)).coerceAtMost(minOf(width, height) / 2f),
         )
     }
-
-    /** The most a card landing squashes, either way: never flatter, or narrower, than half its icon. */
-    const val MOST_SQUASH = 0.5f
 
     /**
      * How far something [dx], [dy] away from where it all starts is pushed out of the way, across
@@ -72,6 +64,19 @@ object LaunchMotion {
         val strength = amount / (1f + 0.75f * near * near)
         return dx / distance * strength to dy / distance * strength
     }
+
+    /**
+     * [push] from the middle of a thing reaching [halfWidth] and [halfHeight] out from it, such as
+     * an icon knocking back the icons round it: anything whose middle is within it is that thing
+     * itself (an icon's tile has its middle a little under the icon's, for its name), and is not
+     * pushed by it. From a point, it is [push].
+     */
+    fun pushFrom(dx: Float, dy: Float, halfWidth: Float, halfHeight: Float, amount: Float, reach: Float): Pair<Float, Float> =
+        if (abs(dx) <= halfWidth && abs(dy) <= halfHeight && (halfWidth > 0f || halfHeight > 0f)) {
+            0f to 0f
+        } else {
+            push(dx, dy, amount, reach)
+        }
 
     /**
      * How fast something at rest on a spring has to be sent off for it to get [distance] away

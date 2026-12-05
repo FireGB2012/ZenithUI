@@ -42,10 +42,10 @@ import com.gabriel.zenithui.ui.theme.LocalPalette
 import com.gabriel.zenithui.ui.theme.glass
 
 /**
- * A pill of glass in Search's place, in the band between the page and the dock, when something has
- * been taken off the home screen: what it was, and Undo, round which a ring runs down for as long as
- * it can still be put back. Tapping Undo puts it back; when the time is up the pill gives way to
- * Search again ([bandSwapIn], [bandSwapOut]).
+ * A pill of glass in the page dots' place, in the band between the page and the dock, when something
+ * has been taken off the home screen: what it was, and Undo, round which a ring runs down for as long
+ * as it can still be put back. Tapping Undo puts it back; when the time is up the pill gives way to
+ * the dots again ([bandSwapIn], [bandSwapOut]).
  *
  * While the home screen is edited it is not [timed]: it stands above edit mode's bar with the last
  * change made, and how many [more] are behind it, for as long as edit mode lasts, and each tap takes
@@ -137,12 +137,13 @@ fun UndoPill(
 }
 
 /**
- * Search and Undo giving way to each other in the band, where they stand: the one going shrinks a
- * little as it fades, and the one coming grows from that size. With movement reduced, a fade.
+ * The page dots and Undo giving way to each other in the band, where they stand: the one going
+ * shrinks a little as it fades, and the one coming grows from that size. With movement reduced, a
+ * fade.
  */
 internal fun bandSwapIn(reduced: Boolean): EnterTransition = popIn(reduced, from = BAND_SWAP_SCALE, millis = 200)
 
 internal fun bandSwapOut(reduced: Boolean): ExitTransition = popOut(reduced, to = BAND_SWAP_SCALE, millis = 140)
 
-/** How small Search or Undo is as it comes or goes, so the two are seen to trade places. */
+/** How small the dots or Undo are as they come or go, so the two are seen to trade places. */
 private const val BAND_SWAP_SCALE = 0.86f

@@ -451,7 +451,7 @@ internal fun HomeOptions(settings: ZenithSettings, plus: PlusStatus, preview: Se
                     // Glass and Floating are the same slab: see HomeGeometry.dockSlabWidth.
                     Note(
                         when (settings.dockStyle) {
-                            "floating" -> "The same slab, closing up round its apps when there are fewer than four."
+                            "floating" -> "The same slab, closing up round its apps and the Search key when they are fewer than four."
                             "none" -> "The icons on the wallpaper, with nothing behind them."
                             else -> "A slab of glass across the foot of the screen, however many apps it holds."
                         }
@@ -460,7 +460,7 @@ internal fun HomeOptions(settings: ZenithSettings, plus: PlusStatus, preview: Se
             }
         }
         // The full-width search bar is not drawn on the home screen any more, so it has no row:
-        // Search is the pill between the page and the dock, always there.
+        // Search is the round key at the end of the dock, always there.
     }
     Group(rise = 4) {
         Spot("badges") {

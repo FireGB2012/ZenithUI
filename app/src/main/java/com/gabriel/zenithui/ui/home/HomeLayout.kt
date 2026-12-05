@@ -14,8 +14,8 @@ import androidx.compose.ui.unit.dp
 import com.gabriel.zenithui.data.HomeGeometry
 
 /**
- * The home screen as it is seen, from the top: Android's status bar, the page, the band Search
- * sits in, and the dock. Nothing else is on it. This only says where each part goes. What is in
+ * The home screen as it is seen, from the top: Android's status bar, the page, the band the page
+ * dots stand in, and the dock, with the Search key at its end. Nothing else is on it. This only says where each part goes. What is in
  * each place, and everything that happens on it (the drawer, an app opening and closing, the
  * sheets, every gesture), belongs to the home screen's content, which hands each part in as a slot
  * and keeps the state behind them.
@@ -28,13 +28,17 @@ import com.gabriel.zenithui.data.HomeGeometry
 fun HomeLayout(
     /** The page and what is on it, given the modifier that fills the room left for it. */
     pager: @Composable (Modifier) -> Unit,
-    /** The band between the page and the dock that Search sits in, always the same height. */
+    /**
+     * The band between the page and the dock that the page dots stand in, always the same height:
+     * Undo and edit mode's bar take their place there, and with no dock the Search key stands at its
+     * end.
+     */
     searchBand: @Composable (Modifier) -> Unit,
-    /** The dock, or, with no dock, the room the gesture bar needs. */
+    /** The dock, with the Search key at its end, or, with no dock, the room the gesture bar needs. */
     dock: @Composable (Modifier) -> Unit,
     /**
      * What floats over the page, in a box exactly as big as the page's room and drawn over it: put
-     * at the foot of the box, a thing stands just above the band, clear of Search and the dock.
+     * at the foot of the box, a thing stands just above the band, clear of the dots and the dock.
      */
     overlays: @Composable BoxScope.() -> Unit,
     modifier: Modifier = Modifier,

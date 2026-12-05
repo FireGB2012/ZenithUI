@@ -284,7 +284,7 @@ fun indexLetter(label: String): Char = label.trim().firstOrNull()?.uppercaseChar
  * appears; a sum's answer and a conversion turn over as the typing changes them.
  *
  * In the drawer the apps it finds follow, under a heading of their own when anything else was
- * found; where they come first instead, as in the Search pill's search, [appsBelow] is false and
+ * found; where they come first instead, as in the Search key's search, [appsBelow] is false and
  * there is no heading to end on.
  */
 @Composable

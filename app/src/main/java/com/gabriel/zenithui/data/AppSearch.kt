@@ -1,7 +1,7 @@
 package com.gabriel.zenithui.data
 
 /**
- * Finding apps by their names, for the drawer's search and the Search pill's, so the two always
+ * Finding apps by their names, for the drawer's search and the Search key's, so the two always
  * find the same apps in the same order for the same letters. A name that starts with what was typed
  * comes before one that only has it somewhere inside, since that is the app being spelt out; within
  * each, the apps keep the order they were given in, so a list that was A to Z stays A to Z. Case

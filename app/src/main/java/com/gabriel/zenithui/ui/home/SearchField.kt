@@ -194,6 +194,8 @@ fun SearchField(
     onCopy: (String) -> Unit = {},
     /** The glass is back in the key and nothing of the field is drawn: the key can show again. */
     onShrunk: () -> Unit = {},
+    /** The glass has just landed back in the key, before it settles there: for a splash of light. */
+    onLanded: () -> Unit = {},
     /** The shape the home screen's icons are cut to, for the apps it finds. */
     iconShape: Shape = ZenithShapes.icon,
 ) {
@@ -209,6 +211,7 @@ fun SearchField(
     val density = LocalDensity.current
     val closing by rememberUpdatedState(onClose)
     val shrunk by rememberUpdatedState(onShrunk)
+    val landed by rememberUpdatedState(onLanded)
 
     // Where the field is, in the window, for the glass to stretch to; and where this is drawn.
     var fieldAt by remember { mutableStateOf(Rect.Zero) }
@@ -228,7 +231,14 @@ fun SearchField(
             progress.animateTo(1f, if (stretch) STRETCH else tween(Motion.REDUCED_MS))
         } else {
             runCatching { focusManager.clearFocus(force = true) }
-            progress.animateTo(0f, if (stretch) SHRINK else tween(Motion.REDUCED_MS))
+            // Landing as it first gets back into the key, before the spring has settled it there.
+            var down = !stretch
+            progress.animateTo(0f, if (stretch) SHRINK else tween(Motion.REDUCED_MS)) {
+                if (!down && value <= LANDS_AT) {
+                    down = true
+                    landed()
+                }
+            }
             shrunk()
         }
     }
@@ -773,6 +783,9 @@ private const val CONTENT_GONE = 0.3f
 
 /** How far open the glass is when the key's magnifier in it has faded. */
 private const val KEY_GLYPH_GONE = 0.3f
+
+/** How far open the glass still is, on its way back, when it has landed in the key. */
+private const val LANDS_AT = 0.02f
 
 /** How dark the home screen goes behind the field, at most. */
 private const val SEARCH_DIM = 0.45f

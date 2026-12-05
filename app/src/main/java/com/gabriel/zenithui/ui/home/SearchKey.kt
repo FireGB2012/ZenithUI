@@ -15,8 +15,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -45,6 +50,7 @@ import com.gabriel.zenithui.ui.theme.glass
 import com.gabriel.zenithui.ui.theme.isGlass
 import com.gabriel.zenithui.ui.theme.wallPaneInk
 import kotlin.math.ceil
+import kotlin.math.sqrt
 
 /**
  * Search on the home screen: a round key of clear glass at the end of the dock, after its apps,
@@ -173,6 +179,11 @@ fun PageDots(pageCount: Int, position: () -> Float, modifier: Modifier = Modifie
  * fraction says ([PageEffects.dotPresence]), the row making room for it as it comes. They grow in
  * from half their size, and the row is made smaller rather than cut off where it is wider than the
  * room it has.
+ *
+ * While a page turns, the long dot flows into the next like a drop: the two are joined by a neck
+ * across the gap between them ([PageEffects.dotNeck]), one long drop half way, that thins and lets
+ * go as the turn ends. The two and their neck are drawn as one shape, its ink going from the one
+ * dot's to the other's, so nothing is drawn twice where they meet.
  */
 internal fun DrawScope.pageDots(count: Float, position: Float, shown: Float, ink: Color) {
     val dots = ceil(count - 0.001f).toInt()
@@ -191,24 +202,89 @@ internal fun DrawScope.pageDots(count: Float, position: Float, shown: Float, ink
     val room = size.width - 2 * DOT_INSET.toPx()
     val fit = if (row > room && room > 0f) room / row else 1f
     scale(fit * (0.5f + 0.5f * shown)) {
+        // Where each dot is, and how strong its ink, before any is drawn, so that two joined by a
+        // neck can be drawn as one.
+        val lefts = FloatArray(dots)
+        val widths = FloatArray(dots)
+        val talls = FloatArray(dots)
+        val strengths = FloatArray(dots)
         var x = (size.width - row) / 2f
         for (index in 0 until dots) {
             val there = PageEffects.dotPresence(count, index)
             if (index > 0) x += gap * there
             val share = PageEffects.dotWidth(at, index)
-            val width = (dot + stretch * share) * there
-            val tall = dot * there
-            drawRoundRect(
-                color = ink,
-                topLeft = Offset(x, (size.height - tall) / 2f),
-                size = Size(width, tall),
-                cornerRadius = CornerRadius(tall / 2f),
-                alpha = shown * (0.45f + 0.55f * share) * there,
-            )
-            x += width
+            lefts[index] = x
+            widths[index] = (dot + stretch * share) * there
+            talls[index] = dot * there
+            strengths[index] = shown * (0.45f + 0.55f * share) * there
+            x += widths[index]
+        }
+        val middle = size.height / 2f
+        var index = 0
+        while (index < dots) {
+            val neck = if (index + 1 < dots) PageEffects.dotNeck(at, index) else 0f
+            val tall = minOf(talls[index], if (index + 1 < dots) talls[index + 1] else talls[index])
+            if (neck > NECK_LEAST && tall > 0f) {
+                drawJoined(index, lefts, widths, talls, strengths, middle, tall * NECK_THICK * sqrt(neck), ink)
+                index += 2
+            } else {
+                drawRoundRect(
+                    color = ink,
+                    topLeft = Offset(lefts[index], middle - talls[index] / 2f),
+                    size = Size(widths[index], talls[index]),
+                    cornerRadius = CornerRadius(talls[index] / 2f),
+                    alpha = strengths[index],
+                )
+                index += 1
+            }
         }
     }
 }
+
+/**
+ * Dot [first] and the one after it as one shape: both dots and a neck [neck] tall across the gap
+ * from the middle of one to the middle of the other, its ink going from the first's strength to the
+ * second's.
+ */
+private fun DrawScope.drawJoined(
+    first: Int,
+    lefts: FloatArray,
+    widths: FloatArray,
+    talls: FloatArray,
+    strengths: FloatArray,
+    middle: Float,
+    neck: Float,
+    ink: Color,
+) {
+    val second = first + 1
+    fun pill(index: Int) = Path().apply {
+        addRoundRect(
+            RoundRect(
+                left = lefts[index], top = middle - talls[index] / 2f,
+                right = lefts[index] + widths[index], bottom = middle + talls[index] / 2f,
+                cornerRadius = CornerRadius(talls[index] / 2f),
+            ),
+        )
+    }
+    val from = lefts[first] + widths[first] / 2f
+    val to = lefts[second] + widths[second] / 2f
+    val bridge = Path().apply { addRect(Rect(from, middle - neck / 2f, to, middle + neck / 2f)) }
+    val shape = Path.combine(PathOperation.Union, Path.combine(PathOperation.Union, pill(first), pill(second)), bridge)
+    drawPath(
+        shape,
+        Brush.horizontalGradient(
+            listOf(ink.copy(alpha = ink.alpha * strengths[first]), ink.copy(alpha = ink.alpha * strengths[second])),
+            startX = from,
+            endX = to,
+        ),
+    )
+}
+
+/** Two dots joined by less than this are drawn apart: a neck too thin to see. */
+private const val NECK_LEAST = 0.02f
+
+/** How tall the neck between two dots is at its thickest, against a dot: a little pinched. */
+private const val NECK_THICK = 0.82f
 
 /** A page dot, the gap between two, and how much longer the page in view's dot is. */
 private val DOT = 7.dp

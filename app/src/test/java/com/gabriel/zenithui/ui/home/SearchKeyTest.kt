@@ -1,6 +1,7 @@
 package com.gabriel.zenithui.ui.home
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,22 +19,51 @@ class SearchKeyTest {
     }
 
     @Test
-    fun `half way is half way on every edge`() {
+    fun `it pours out of the key, the edges going furthest setting off first and the rest following`() {
         val half = keyToField(0.5f, key, field)
-        assertEquals((key.left + field.left) / 2f, half.left, 0.01f)
-        assertEquals((key.top + field.top) / 2f, half.top, 0.01f)
-        assertEquals((key.right + field.right) / 2f, half.right, 0.01f)
-        assertEquals((key.bottom + field.bottom) / 2f, half.bottom, 0.01f)
+        val even = lerp(key, field, 0.5f)
+        // The left edge, which has the field's whole width to cover, is well ahead of half way...
+        assertTrue("${half.left} against ${even.left}", half.left < even.left - 0.15f * (key.left - field.left))
+        // ...and the glass, going up to the field, leads with its top and trails its foot behind it.
+        assertTrue(half.top < even.top)
+        assertTrue(half.bottom > even.bottom)
+        // Drawn out, but never more than a little over half a key taller than its even self.
+        assertTrue(half.height <= even.height + 0.6f * key.height + 0.5f)
+        // Still between the key and the field.
+        assertTrue(half.left >= field.left && half.right <= key.right)
     }
 
     @Test
-    fun `carried past either end, the glass goes past in proportion`() {
-        // Past the field as it opens...
-        val past = keyToField(1.1f, key, field)
-        assertEquals(field.left + 0.1f * (field.left - key.left), past.left, 0.01f)
-        // ...and a little into the key as it shrinks back, narrower than the key.
-        val into = keyToField(-0.1f, key, field)
-        assertEquals(true, into.width < key.width)
+    fun `every edge goes one way only, out and back`() {
+        var last = keyToField(0f, key, field)
+        for (step in 1..100) {
+            val now = keyToField(step / 100f, key, field)
+            assertTrue("left at $step", now.left <= last.left)
+            assertTrue("top at $step", now.top <= last.top)
+            assertTrue("bottom at $step", now.bottom <= last.bottom)
+            assertTrue("well formed at $step", now.width > 0f && now.height > 0f)
+            last = now
+        }
+    }
+
+    @Test
+    fun `carried past the field it squashes, and squeezed into the key it stands up`() {
+        // Past the field as it lands: wider than the field and shorter, like a drop landing.
+        val past = keyToField(1.06f, key, field)
+        assertTrue(past.width > field.width)
+        assertTrue(past.height < field.height)
+        assertEquals(field.center.y, past.center.y, 0.5f + 0.06f * (key.center.y - field.center.y))
+        // A little into the key as it shrinks back: narrower than the key and taller, by a quarter
+        // at most.
+        val into = keyToField(-0.06f, key, field)
+        assertTrue(into.width < key.width)
+        assertTrue(into.height > key.height)
+        assertTrue(into.height <= key.height * 1.25f + 0.5f)
+        // However far the spring carries it into the key, it is never squeezed to under four fifths
+        // of the key's width: the field is far wider than the key, and a little of its way is a lot
+        // of the key's.
+        for (step in 1..20) assertTrue(keyToField(-step / 100f, key, field).width >= 0.8f * key.width - 0.5f)
+        assertEquals(key.center.y, into.center.y, 0.5f + 0.06f * (key.center.y - field.center.y))
     }
 
     @Test

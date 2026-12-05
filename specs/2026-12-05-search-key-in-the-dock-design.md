@@ -6,7 +6,8 @@
   the dock
 - Status: built. Gabriel sent a picture of his home screen and asked for the pill over the dock to
   change, so that Zenith's home screen is laid out its own way. Of three ways (a key in the dock,
-  Search under the dock, keep it as it is) he picked the key in the dock.
+  Search under the dock, keep it as it is) he picked the key in the dock. The same evening he asked
+  for more animation on it and liquid glass moves: those are under "Liquid moves" below.
 
 ## What it replaces
 
@@ -44,12 +45,43 @@ after the page settled. Tapped, its glass stretched into the search field.
    - With no dock, the key stands at the end of the band, under the page's last column, 36 dp across
      (`SEARCH_BAND_KEY_DP`, `bandKeyX`), beside the page dots.
 4. **Search stretches out of the key.** Its glass goes from the key to the field on the same spring
-   as before (`keyToField`), past the field a little and back into the key with a small wobble.
+   as before (`keyToField`), pouring rather than sliding (see "Liquid moves"), past the field a
+   little and back into the key with a small wobble.
    The key's magnifier fades over the first 30% (`KEY_GLYPH_GONE`). The key stands at the end of
    the dock, so the glass sweeps across the field from there: the field's words show only inside the
    glass (`wordsWindow`), coming into view as it covers them rather than ahead of it on the page.
 5. **Setup's preview** has the key in its dock, after the apps, the same way, and with no dock in
    the band.
+
+## Liquid moves
+
+Asked for after the key was built ("more animation on it, and crazy liquid glass"). Everything stays
+inside Zenith's glass rules: flat clear glass, light only at the edge, one small bounce. The springs
+are the ones Search already had (`STRETCH`, `SHRINK`); what changed is where the glass is drawn on
+them, and two rings of light.
+
+1. **It pours.** On its way out, the edges going the way the glass goes set off first and the ones
+   behind follow (`keyToField`): ahead of the even pace by a sine bump, nothing at either end and
+   `POUR_LEAD` (0.22) of the way half way, under a third (1/π) so that every edge only ever moves
+   one way. The glass is drawn out long across the dock, like a drop pulled out of it, and closes up
+   as it reaches the field. Up and down it leads less, so that with the field high on the keyboard
+   the glass is never more than `POUR_TALLER` (0.6) of a key taller than it would be. Going back the
+   same edges hang back, so the field is drawn into the key foot first.
+2. **It lands like a drop.** Carried past the field by the spring it is wider than the field and
+   squashes, `SQUASH` (2.5) times shorter for each part wider; carried on into the key it is
+   narrower and stands up taller, as a drop does being swallowed. Neither by more than a quarter
+   (`SQUASH_MOST`), and never squeezed to under four fifths of the key (`SQUEEZE_MOST`): the field is
+   far wider than the key, so a little of its way back is a lot of the key's.
+3. **Rings of light.** As the glass pours out, a ring leaves the key (`RingStyle.POUR`): a tap's,
+   quicker (820 ms) and fainter, as the wallpaper dims behind the field. As it lands back in the key
+   (2% open, `LANDS_AT`, before the spring settles it), a tap's whole ring splashes out from the key
+   across the home screen (`SearchField`'s `onLanded`). With reduced motion there is neither.
+4. **The page dots flow.** While a page turns, the long dot flows into the next: the two are joined
+   by a neck across the gap (`PageEffects.dotNeck`, 4 x one's share x the other's: none at rest,
+   whole half way), as tall as `NECK_THICK` (0.82) of a dot x the root of how joined they are, so
+   it thins to a thread before it lets go. The two dots and the neck are drawn as one shape, its ink
+   going from one dot's strength to the other's, so nothing is drawn twice where they meet; under
+   `NECK_LEAST` (0.02) they are drawn apart.
 
 ## Kept
 
@@ -61,11 +93,14 @@ after the page settled. Tapped, its glass stretched into the search field.
 ## Checked
 
 `HomeGeometryTest` (the places, the even gaps round the key, the floating hug, the empty dock, the
-band key), `SearchKeyTest` (the stretch and the words' window) and `PageEffectTest` (no dots for one
-page). Pictures from the JVM screenshot rig at the A55's size and insets: Dark, Light, Floating with
-two apps, an empty dock, no dock, Icons only, edit mode, and Search opening frame by frame.
+band key), `SearchKeyTest` (the pour, every edge going one way, the squash and the stand-up and
+their limits, and the words' window) and `PageEffectTest` (no dots for one page, the neck). Pictures
+from the JVM screenshot rig at the A55's size and insets: Dark, Light, Floating with two apps, an
+empty dock, no dock, Icons only, edit mode, Search pouring out and back every 16 ms with both rings,
+and a page turned a frame at a time for the dots.
 
 ## Not checked
 
 On the phone itself: the key's lean and press, the field riding up on a real keyboard (the rig has
-none, so its field stays low and the glass rises only a little), and TalkBack reading "Search".
+none, so its field stays low and the glass rises only a little, and the pour's rise is untried),
+how the rings and the dots' neck run on the A55 in Lite, and TalkBack reading "Search".

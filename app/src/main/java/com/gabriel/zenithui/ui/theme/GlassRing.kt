@@ -118,6 +118,20 @@ class RingStyle(
         val CALM = RingStyle(CALM_RING_MS, spread = WAVE_CURVE::transform, fade = ::waveFade, peak = CALM_PEAK)
 
         /**
+         * The ring the Search key sends out as its glass pours out of it into the search field: a
+         * tap's, quicker, and fainter on the wallpaper, which dims behind the field. Landing back in
+         * the key, the field sends a tap's whole ring ([TAP]).
+         */
+        val POUR = RingStyle(
+            POUR_RING_MS,
+            spread = { 1f - (1f - it) * (1f - it) * (1f - it) },
+            fade = { 1f - it },
+            peak = POUR_PEAK,
+            band = POUR_BAND,
+            line = POUR_LINE,
+        )
+
+        /**
          * The light of the wave the home screen comes home on, over [durationMs] and as bright as
          * [peak]. It slows as it spreads, but less than edit mode's waves do, so it is seen to
          * travel across the screen rather than burst out over most of it at once; and on the
@@ -385,6 +399,12 @@ private const val CALM_PEAK = 0.6f
 /** How much of a tap's band and line the wallpaper shows under the light of coming home. */
 private const val ARRIVE_BAND = 0.6f
 private const val ARRIVE_LINE = 0.2f
+
+/** The Search key's ring as its glass pours out: how long, how bright, and how much band and line. */
+private const val POUR_RING_MS = 820f
+private const val POUR_PEAK = 0.85f
+private const val POUR_BAND = 0.7f
+private const val POUR_LINE = 0.5f
 
 /** How wide a ring's band of light is as it leaves the finger, and how much wider it gets, in dp. */
 private const val RING_WIDTH_DP = 20f

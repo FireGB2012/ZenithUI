@@ -107,12 +107,15 @@ Zenith's own, on top of the iPhone's layout:
 2. **Glass made from your wallpaper.** The dock, Search and the glass widgets take on a tint of the
    wallpaper's own colour where each one sits, with a soft glow of that colour under it
    (`GlassTint`). Change the wallpaper and the glass follows.
-3. **Liquid Search.** Tap the Search key and its glass stretches out of the dock into a wide search
-   field that rides up on the keyboard, the page dimming and softening behind it (`SearchField`). Typing shows the apps that
+3. **Liquid Search.** Tap the Search key and its glass pours out of the dock into a wide search
+   field that rides up on the keyboard: its leading edge runs ahead and the rest follows, drawn out
+   like a drop pulled from the key, a ring of light leaving the key as it goes, and it lands with a
+   small squash, the page dimming and softening behind it (`SearchField`, `keyToField`). Typing shows the apps that
    match, found the same way the drawer finds them (`AppSearch`), and the drawer's answers: a sum, a
    conversion, Android's settings, "Search the web for …". The field's words show only inside the
-   glass, coming into view as it sweeps over them. Tap outside or press back and the field shrinks
-   back into the key with a small wobble.
+   glass, coming into view as it sweeps over them. Tap outside or press back and the field is drawn
+   back into the key foot first, stands up in it for a moment like a drop swallowed, and a ring of
+   light splashes out from the key across the home screen.
 4. **A drop on the glass.** Tap an empty bit of wallpaper, or double tap, and a ring of light runs out
    from the finger across the screen: every pane of glass lights up, rim and face, as the ring passes
    over it, and the icons and colour widgets catch a faint gleam (`GlassRing`).
@@ -639,7 +642,9 @@ numbers it all runs on).
   the middle and in to its place, the middle of the page first, inside 600 ms. Coming back from an
   app with Android's window going into the icon itself, either is a fifth as deep, a settle.
 - **Pages.** Four ways to turn one — Depth, Slide, Cube, Stack — and the page dots between the page
-  and the dock, the current one long, sharing its length with the next while a page turns.
+  and the dock, the current one long. While a page turns it flows into the next like a drop: the two
+  are joined by a neck that is thickest half way and thins and lets go as the turn ends
+  (`PageEffects.dotNeck`).
 - **Carrying.** The copy under the finger lifts and casts a shadow; everything else on the page
   rocks, each item out of step; a tick as the landing spot changes; a ring where it lands. Put
   down, the thing itself comes back to its own size from the size it was carried at. Held over

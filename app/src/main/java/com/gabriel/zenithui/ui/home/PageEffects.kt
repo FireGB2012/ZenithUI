@@ -130,6 +130,13 @@ object PageEffects {
     fun dotWidth(position: Float, index: Int): Float = (1f - abs(position - index)).coerceIn(0f, 1f)
 
     /**
+     * How much dot [index] and the next are joined while the pager is at [position], as the long dot
+     * flows from one to the other like a drop: not at all at rest, wholly half way, where they are
+     * one long drop, and less as it draws itself over and lets go.
+     */
+    fun dotNeck(position: Float, index: Int): Float = 4f * dotWidth(position, index) * dotWidth(position, index + 1)
+
+    /**
      * How much of dot [index] is there while the row is growing or shrinking to [dots] of them (a
      * count, with a fraction while a page is being added or taken away): 1 for a dot that is fully
      * in the row, less for the last one on its way in or out, 0 for one that is not there.

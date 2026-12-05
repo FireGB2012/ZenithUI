@@ -660,6 +660,13 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         glassRing.startOnNextFrame(at ?: Offset(drawerWidthPx / 2f, drawerHeightPx / 2f), style)
     }
 
+    // The Search key's glass pours out of it with a ring of light from the key, quicker than a tap's
+    // and fainter on the wallpaper, which dims behind the field. Landing back in the key, the field
+    // sends a tap's whole ring across the home screen (its onLanded, further down).
+    LaunchedEffect(searchOpen) {
+        if (searchOpen && !searchFrom.isEmpty) sendWave(searchFrom.center, com.gabriel.zenithui.ui.theme.RingStyle.POUR)
+    }
+
     /** Edit mode, begun: the wave that wakes everything runs out from [at]. */
     fun beginEditing(at: Offset?) {
         calmJob[0]?.cancel()
@@ -3669,6 +3676,8 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                 },
                 onCopy = { text -> copyAnswer(text) },
                 onShrunk = { searchShown = false },
+                // A drop landing: a ring of light from the key across the home screen.
+                onLanded = { if (!searchFrom.isEmpty) sendWave(searchFrom.center, com.gabriel.zenithui.ui.theme.RingStyle.TAP) },
                 iconShape = ZenithShapes.forIconShape(settings.iconShape),
             )
         }

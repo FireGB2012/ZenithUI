@@ -1727,9 +1727,10 @@ private fun SuperAppTile(key: String, label: String, frame: PxRect, showLabel: B
                 .size(with(density) { frame.width.toDp() }, with(density) { frame.height.toDp() })
                 .launchOrigin(key)
                 .homePlace(key)
-                // Jelly, as every icon on a page is, whatever Pressing says. Its picture is never
-                // glass, so a ring of light from the wallpaper puts a gleam on it as it passes.
-                .jellyIcon(SuperIconShape)
+                // Jelly, as every icon on a page is, whatever Pressing says, and taking the app back
+                // as it closes into it. Its picture is never glass, so a ring of light from the
+                // wallpaper puts a gleam on it as it passes.
+                .jellyIcon(SuperIconShape, landing = key)
                 .ringGleam(SuperIconShape),
         )
         if (showLabel) {
@@ -1822,9 +1823,10 @@ fun AppTile(
                 .then(if (frame != null) Modifier.padding(start = with(density) { frame.left.toDp() }) else Modifier)
                 .launchOrigin(key)
                 .then(if (frame != null) Modifier.homePlace(key) else Modifier)
-                // On a home page an icon is jelly, whatever Pressing says, and gleams as a ring of light
-                // from the wallpaper passes; in the drawer and a folder's panel it keeps Pressing.
-                .then(if (frame != null) Modifier.jellyIcon(shape).iconGleam(shape) else Modifier.pressBounce())
+                // On a home page an icon is jelly, whatever Pressing says, takes the app back with it as
+                // the app closes into it, and gleams as a ring of light from the wallpaper passes; in the
+                // drawer and a folder's panel it keeps Pressing.
+                .then(if (frame != null) Modifier.jellyIcon(shape, landing = key).iconGleam(shape) else Modifier.pressBounce())
                 // On a home page, out of sight while a closing app's card is on its way to it; its name stays.
                 .then(if (frame != null) Modifier.graphicsLayer { alpha = AppLanding.iconAlphaFor(key) } else Modifier),
         )
@@ -1869,8 +1871,8 @@ fun ShortcutTile(
                 .size(iconSize)
                 .launchOrigin(item.key)
                 .then(if (frame != null) Modifier.homePlace(item.key) else Modifier)
-                // Jelly on a home page, as an app's icon is.
-                .then(if (frame != null) Modifier.jellyIcon(shape).iconGleam(shape) else Modifier.pressBounce()),
+                // Jelly on a home page, as an app's icon is, taking the app back as it closes into it.
+                .then(if (frame != null) Modifier.jellyIcon(shape, landing = item.key).iconGleam(shape) else Modifier.pressBounce()),
         ) {
             AppIcon(key = item.key, label = item.label, size = iconSize, shape = shape)
             if (owner != null) {
@@ -3034,8 +3036,9 @@ fun DockBar(
                                 )
                                 .launchOrigin(key)
                                 .homePlace(key, dock = true)
-                                // Jelly, as the icons on the page are, whatever Pressing says.
-                                .jellyIcon(iconShape)
+                                // Jelly, as the icons on the page are, whatever Pressing says, and
+                                // taking the app back as it closes into it.
+                                .jellyIcon(iconShape, landing = key)
                                 .iconGleam(iconShape)
                                 .graphicsLayer {
                                     // A dock app that has just been closed lands back into its place.

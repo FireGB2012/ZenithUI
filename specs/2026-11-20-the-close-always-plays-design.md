@@ -2,7 +2,7 @@
 
 - Date: 2026-11-20
 - Branch: `claude/project-thread-q308pv`, off `claude/project-thread-23neth` (PR #24, 111 / 3.9.2)
-- Follows: `2026-11-16-waiting-for-androids-close-design.md`, `2026-11-17-closing-like-void-design.md`,
+- Follows: `2026-11-16-waiting-for-androids-close-design.md`, `2026-11-17-closing-on-one-ui-design.md`,
   `2026-11-18-closing-off-to-where-it-lives-design.md`
 - Status: built. Gabriel: "Also the anim close thing make it proff so it always works": the close
   of an app back into its icon should play every time, on his Galaxy A55 (One UI, gestures) and

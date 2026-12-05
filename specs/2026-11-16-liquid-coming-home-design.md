@@ -82,7 +82,7 @@ hundredth of the way, in just under a second.
 
 ## Since
 
-- `2026-11-17-closing-like-void-design.md`: back from an app after waiting for Android's own close
-  (a Galaxy), a card going into the icon brings the home screen back with it, whole, as Void's
-  does, so no wave plays then. The wave still plays after an unlock, and back from an app where
-  nothing waits (the Pixel handshake) or no card goes into the icon (closing Plain).
+- From 17 November to 5 December, back from an app after waiting for Android's own close (a
+  Galaxy), a card going into the icon brought the home screen back with it, whole, and no wave
+  played then. Since `2026-12-05-closing-in-glass-design.md` the wave plays then too, from the icon
+  the app goes into.

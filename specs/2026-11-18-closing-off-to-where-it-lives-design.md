@@ -2,7 +2,7 @@
 
 - Date: 2026-11-18
 - Branch: `claude/project-thread-ch6u5s`, off `claude/project-thread-o3yi5o` (PR #16, folders)
-- Follows: `2026-11-17-closing-like-void-design.md`
+- Follows: `2026-11-17-closing-on-one-ui-design.md`
 - Status: built. Gabriel: "Do so the the app close anim if the app isn't on the home screen it like
   has a smothh anil dow to the drake or to the side to the library": an app whose icon is not on
   the home screen should go smoothly down to the drawer, or to the side to the library, as it closes.
@@ -31,9 +31,9 @@ every app opened from the drawer: it looked like it went nowhere.
    - In a dock that is put away (Settings → Home → Dock off): down, where the dock would be.
    - On the page on show, with no place known for its icon (it has not been at rest yet): into the
      middle, as before.
-2. **How it goes** (`CloseAway.target`): the card goes the way it goes into an icon, as Void's
-   does (`CloseRules.intoIcon` over *Shrinking time*: a beat with the app back on the screen, then
-   faster and faster), towards a square as big as the icon it opened from, just past the edge: in
+2. **How it goes** (`CloseAway.target`): the card goes the way it goes into an icon (then
+   `CloseRules.intoIcon` over *Shrinking time*: a beat with the app back on the screen, then faster
+   and faster; on the *Shrinking* spring since `2026-12-05-closing-in-glass-design.md`), towards a square as big as the icon it opened from, just past the edge: in
    the middle of the foot going down, half way down going to the side. So it keeps to the edge it
    goes through all the way: going down its top comes down the screen as it narrows about the
    middle and its foot never comes up off the bottom, and going to the side its far edge never

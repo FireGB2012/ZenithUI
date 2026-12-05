@@ -10,10 +10,10 @@ import kotlin.math.abs
  * from past the last page; or off to the side towards the page its icon is on. Before, it shrank
  * into the middle of the screen and faded, as iOS's does, which looked like it was going nowhere.
  *
- * The card goes there the way it goes into an icon (CloseRules.intoIcon, Shrinking time), towards
- * an icon-sized square just past the edge, so the edge it goes to is the one it keeps to all the
- * way: its foot never comes up off the bottom of the screen going down, and its far side never
- * comes in off the edge going to the side. It is gone as it gets there, with nothing to fade.
+ * The card goes there the way it goes into an icon (on the Shrinking spring, straight, with no
+ * arc), towards an icon-sized square just past the edge, so the edge it goes to is the one it keeps
+ * to all the way: its foot never comes up off the bottom of the screen going down, and its far side
+ * never comes in off the edge going to the side. It is gone as it gets there, with nothing to fade.
  */
 object CloseAway {
 

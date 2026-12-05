@@ -762,13 +762,8 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
      */
     val cardX = remember { Animatable(0f) }
     val cardY = remember { Animatable(0f) }
-    /**
-     * How squashed a closing card is as it lands in its icon: wider and flatter, springing back to
-     * its shape (see [shrinkCard]). Nothing for an opening card.
-     */
-    val cardSquash = remember { Animatable(0f) }
-    /** How solid a closing card still is as it gives way to the icon under it, once it is on it. */
-    val cardLeaving = remember { Animatable(1f) }
+    /** How solid a closing card still is as it melts into the icon that has taken it (see [closeIntoIcon]). */
+    val cardMelt = remember { Animatable(1f) }
     /** Pixels to a dp, for the distances in the tuning. */
     val pxPerDp = LocalDensity.current.density
     /** The numbers all of it runs on: the ones chosen in Settings, or calmer ones with movement reduced. */
@@ -789,39 +784,19 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
     suspend fun restCard(at: Float = 0f) {
         cardX.snapTo(at)
         cardY.snapTo(at)
-        cardSquash.snapTo(0f)
         cardProgress.snapTo(at)
     }
 
     /**
-     * A closing card going into its icon, as Void's does: over the Shrinking time, slowly at first,
-     * the app back on the screen for a beat, and faster all the way in, its middle with it
-     * (CloseRules.intoIcon), so it lands with a bump. Then, if it is to [squash], it gets wider and
-     * flatter by Squash as it lands, and springs back to its shape on the landing's spring, coming
-     * to rest within a pixel (CloseRules.SQUASH_REST). Waits for all of it.
+     * A closing card going home on the Shrinking spring: its size, and its middle across and down,
+     * all on that one spring, so it goes the straight way there (bowed by the arc, if it has one),
+     * setting off at once and slowing as it gets there. Waits for it to settle.
      */
-    suspend fun shrinkCard(squash: Boolean) = kotlinx.coroutines.coroutineScope {
-        val t = liveTuning
-        val into = tween<Float>(
-            durationMillis = t.ms(Tune.CloseTime).roundToInt().coerceAtLeast(1),
-            easing = androidx.compose.animation.core.Easing { CloseRules.intoIcon(it) },
-        )
-        launch { cardX.animateTo(0f, into) }
-        launch { cardY.animateTo(0f, into) }
-        cardProgress.animateTo(0f, into)
-        val amount = t[Tune.CloseSquash]
-        if (squash && amount > 0f) {
-            val stiffness = t.stiffness(Tune.LandStiffness)
-            val damping = t[Tune.LandDamping]
-            // Sent off from its shape at the speed that takes it that far before it comes back: a
-            // bump, not a jump.
-            cardSquash.snapTo(0f)
-            cardSquash.animateTo(
-                targetValue = 0f,
-                animationSpec = androidx.compose.animation.core.spring(damping, stiffness, CloseRules.SQUASH_REST),
-                initialVelocity = LaunchMotion.knockVelocity(amount, stiffness, damping),
-            )
-        }
+    suspend fun shrinkCard() = kotlinx.coroutines.coroutineScope {
+        val home = liveTuning.springOf(Tune.CloseStiffness, Tune.CloseDamping)
+        launch { cardX.animateTo(0f, home) }
+        launch { cardY.animateTo(0f, home) }
+        cardProgress.animateTo(0f, home)
     }
     /** When the app was asked to open, or 0 while it has not been. */
     val launchedAt = remember { LongArray(1) }
@@ -855,12 +830,6 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
      * Android shows on the way home — no flash of the full-size screen before it sinks.
      */
     var holdSunk by remember { mutableStateOf(backAtStart) }
-    /**
-     * Back from an app after Android's own close, with a card going into the icon: the home screen
-     * comes forward about the middle of its foot, over the dock, where Android's close left the
-     * app (CloseRules.HOME_FOOT), as Void's does, and not about the icon.
-     */
-    var comeBackFromFoot by remember { mutableStateOf(false) }
     /** Set when an app covers Zenith, and let go of as Zenith comes forward again, so that happens once each time. */
     val away = remember { BooleanArray(1).also { it[0] = backAtStart } }
     /** Android's question about the app being closed, as Zenith answered it (see [GestureHandshake]). */
@@ -877,12 +846,6 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
      * close both hold until then.
      */
     val waitingForAndroid = remember { BooleanArray(1) }
-    /**
-     * Set while the home screen is kept empty for a card to bring it back with it (see
-     * [CloseRules.bringsHome]): it has no arrival of its own this time, and shows whole, sunk back,
-     * in the frame the card goes up in ([revealHome]).
-     */
-    val homeHidden = remember { BooleanArray(1) }
     val waitJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     /** When Zenith was last covered, and whether by an app with the screen on, which Android then closes. */
     val coveredAt = remember { LongArray(1) }
@@ -1005,19 +968,6 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         arrive()
     }
 
-    /**
-     * The home screen kept empty for a closing card is shown whole, in its place, from this frame,
-     * with no arrival: the card is going up over it, and it comes forward as the card shrinks. The
-     * clock is set there and then, not on the next turn of the loop, so the frame the card goes up
-     * in already has it.
-     */
-    fun revealHome() {
-        if (!homeHidden[0]) return
-        homeHidden[0] = false
-        arrivalPending[0] = false
-        arrivalWave.value = null
-        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { arrivalClock.snapTo(FlyIn.AT_REST) }
-    }
     LaunchedEffect(Unit) {
         // A cold start: once the first frame is up.
         androidx.compose.runtime.withFrameNanos { }
@@ -1122,7 +1072,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         if (at != null && ripple > 0f) {
             // The ripple swings on the landing's own spring, a little slacker, so it trails it.
             launch {
-                HomeRipple.knock(at.center, ripple, t.stiffness(Tune.LandStiffness) * 0.6f, t[Tune.LandDamping])
+                HomeRipple.knock(at, ripple, t.stiffness(Tune.LandStiffness) * 0.6f, t[Tune.LandDamping])
             }
         }
         if (key != null) AppLanding.land(key, t[Tune.LandScale], t[Tune.LandFade], t.springOf(Tune.LandStiffness, Tune.LandDamping))
@@ -1136,7 +1086,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         val t = liveTuning
         val ripple = t[Tune.Ripple] * pxPerDp
         if (ripple > 0f) {
-            launch { HomeRipple.knock(at.center, ripple, t.stiffness(Tune.LandStiffness) * 0.6f, t[Tune.LandDamping]) }
+            launch { HomeRipple.knock(at, ripple, t.stiffness(Tune.LandStiffness) * 0.6f, t[Tune.LandDamping]) }
         }
         if (key != null) AppLanding.swell(key, (t[Tune.LandScale] - 1f) * 0.4f, t.stiffness(Tune.LandStiffness), t[Tune.LandDamping])
     }
@@ -1298,27 +1248,49 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
     }
 
     /**
-     * A card shrinking back into the icon the app is closing into, or with none on show off the
-     * screen towards where the app lives (CloseAway: down into the drawer, or to the side into the
-     * library or towards its page), or failing that into the middle of the screen, fading as it
-     * goes: holding a picture of the app if there is one, and the icon's own colour with the icon
-     * blown up on it otherwise (the Closing card).
+     * The icon an app goes home into takes it from its card: shown under the card, it squishes in
+     * with the jelly every icon on the home screen has, lights up from its middle and springs back
+     * (AppLanding.gulp), and with [knock] the icons round it are knocked back and swing into place.
+     * A folder only knocks. On the home screen's own scope, not the card's, so the next card to go
+     * up does not cut it short.
+     */
+    fun takeBack(key: String?, at: androidx.compose.ui.geometry.Rect, knock: Boolean) {
+        val t = liveTuning
+        val ripple = t[Tune.Ripple] * pxPerDp
+        if (knock && ripple > 0f) {
+            // The ripple swings on the landing's own spring, a little slacker, so it trails the jelly.
+            scope.launch { HomeRipple.knock(at, ripple, t.stiffness(Tune.LandStiffness) * 0.6f, t[Tune.LandDamping]) }
+        }
+        if (key != null) {
+            scope.launch { AppLanding.gulp(key, t[Tune.CloseJelly], t.stiffness(Tune.LandStiffness), t[Tune.LandDamping]) }
+        }
+    }
+
+    /**
+     * An app going home: a pane of glass in its icon's colour, its logo on it, or holding a picture
+     * of the app if there is one, going back into the icon the app is closing into, or with none on
+     * show off the screen towards where the app lives (CloseAway: down into the drawer, or to the
+     * side into the library or towards its page), or failing that into the middle of the screen,
+     * fading as it goes (the Closing card).
      *
-     * As Void's does: it fills the screen again, shrinks onto the icon and lands a little
-     * flattened, and is the icon by then, so it gives way to it in a few frames with no landing of
-     * its own (see [shrinkCard]). The icon's name stays on show all the while (AppLanding).
+     * It goes on the Shrinking spring ([shrinkCard]), setting off at once and slowing as it gets
+     * there, the glass's coat of colour thinning on the way (CloseRules.coatAt). As it all but fills
+     * its icon (CloseRules.GULP_AT) the icon takes it ([takeBack]): shown under it, squishing in,
+     * lighting up and springing back with the same jelly it answers a finger with, while the card
+     * melts into it. The icon's name stays on show all the while (AppLanding).
      *
      * With [hold] it goes up in this very frame and waits, full size, until that is done: on a
      * phone that shows a still picture of Zenith before its own frames (CloseRules.cardFirst).
      */
     fun closeIntoIcon(
         closed: Closing,
-        bringHome: (() -> Unit)? = null,
         hold: kotlinx.coroutines.Deferred<Unit>? = null,
         /** How big the card starts, when it is not the tuning's to say: a built-in app is all on the screen as it goes. */
         startAt: Float? = null,
         /** The longest it is held up for [hold]: past it, it goes whatever has or has not happened (CloseRules.holdCap). */
         holdMs: Long = CloseRules.holdCap(null),
+        /** Whether the icons round the one it goes into are knocked back: not in the drawer or a folder. */
+        knock: Boolean = true,
     ) {
         val t = liveTuning
         val picture = closed.picture?.asImageBitmap()
@@ -1334,7 +1306,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             ?: away?.let { CloseAway.target(it, screenWidth, screenHeight, side) }
             ?: CloseRules.middle(screenWidth, screenHeight, side)
         val landKey = closed.landKey
-        // The icon stays out of sight until the card is on it, and is shown under it as the card gives way.
+        // The icon stays out of sight until it takes the card, and is shown under it as it melts.
         if (landKey != null) AppLanding.hold(landKey)
         val opened = closed.opened
         // A super icon's own stretched picture, if it is going back into that same super icon.
@@ -1342,8 +1314,6 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         val iconKey = landKey ?: closed.key
         // Held up, it is set there and then, so the frame Zenith draws next already has it.
         steerCard(if (hold != null) kotlinx.coroutines.CoroutineStart.UNDISPATCHED else kotlinx.coroutines.CoroutineStart.DEFAULT) {
-            // Whatever happens to the card, the home screen it was bringing back comes forward.
-            var broughtHome = bringHome == null
             try {
                 // Again, in case a card it took over from let go of it on its way out.
                 if (landKey != null) AppLanding.hold(landKey)
@@ -1352,52 +1322,42 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                     ?: kotlinx.coroutines.withTimeoutOrNull(CloseRules.ICON_WAIT_MS) {
                         runCatching { viewModel.icons.load(iconKey, 192) }.getOrNull()
                     }
-                card = AppExpansion(key = closed.key, from = target, icon = icon, wideIcon = wide, picture = picture)
+                card = AppExpansion(key = closed.key, from = target, icon = icon, wideIcon = wide, picture = picture, inGlass = true)
                 cardOpening = false
                 closingCard = true
                 closingFrom = from
                 // Off the screen it is gone as it gets there; only into the middle does it fade.
                 closingVanishes = spot == null && away == null
                 closingAway = away != null
-                cardLeaving.snapTo(1f)
+                cardMelt.snapTo(1f)
                 restCard(from)
-                // Bringing the home screen back with it: shown whole behind it from this frame, and
-                // on its way forward once the card is well on its way, so it is seen coming forward.
-                revealHome()
                 // Up at once, the app back on the screen, until Android's close is waited out, and
                 // never for longer than that could take.
                 if (hold != null) kotlinx.coroutines.withTimeoutOrNull(holdMs) { hold.await() }
-                if (bringHome != null) {
-                    launch {
-                        snapshotFlow { cardProgress.value }.first { it <= CloseRules.HOME_GOES_AT }
-                        broughtHome = true
-                        bringHome()
-                    }
-                }
-                // Off the screen, or into the middle of it, with no icon to go into, it is gone by the
-                // time it gets there.
-                shrinkCard(squash = spot != null)
                 if (spot != null) {
-                    // On the icon, and as good as it: the icon is shown under it and it gives way, so an
-                    // icon drawn its own way (glass, a shape of its own) takes over without a jump.
+                    // Home on its spring, and as it all but fills its icon the icon takes it, while the
+                    // card melts into it, still shrinking, so an icon drawn its own way (glass, a shape
+                    // of its own) takes over without a jump.
+                    val flight = launch { shrinkCard() }
+                    snapshotFlow { cardProgress.value }.first { it <= CloseRules.GULP_AT }
                     AppLanding.hold(null)
-                    cardLeaving.animateTo(0f, tween(CloseRules.HAND_OVER_MS, easing = androidx.compose.animation.core.LinearEasing))
+                    takeBack(landKey, spot.bounds, knock)
+                    cardMelt.animateTo(0f, tween(CloseRules.MELT_MS, easing = androidx.compose.animation.core.LinearEasing))
+                    flight.cancel()
+                } else {
+                    // Off the screen, or into the middle of it, with no icon to go into, it is gone by
+                    // the time it gets there.
+                    shrinkCard()
                 }
                 card = null
                 closingCard = false
                 restCard()
             } finally {
-                // Turned round or cut short: never leave an icon hidden, the home screen empty, or a
-                // card that cannot be tapped.
+                // Turned round or cut short: never leave an icon hidden, or a card that cannot be tapped.
                 AppLanding.hold(null)
                 closingCard = false
                 closingVanishes = false
                 closingAway = false
-                revealHome()
-                // Put away because Zenith was covered again, it is let go of at rest there (ON_STOP),
-                // and not sent forward while nobody can see it.
-                val seen = hostLifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) != false
-                if (!broughtHome && seen) bringHome?.invoke()
             }
         }
     }
@@ -1432,9 +1392,9 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
      * comes first. Until it goes the home screen stays sunk back and the icon out of sight, so the
      * first frame seen is the start of the close.
      *
-     * After that wait, a card going into the icon brings the home screen back with it, as Void's
-     * does (see [CloseRules.bringsHome]): shown whole as the card goes up, sunk back, and coming
-     * forward about the middle of its foot as the card shrinks, with no arrival of its own.
+     * After that wait the home screen comes home as it does after an unlock, on the arrival chosen
+     * in Coming home and from the icon the app goes into, coming forward round it as the app goes
+     * home into it on its glass ([closeIntoIcon]).
      */
     fun comeForward() {
         if (!away[0]) return
@@ -1463,20 +1423,9 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         } else {
             null
         }
-        val withCard = CloseRules.bringsHome(waited = plan != null, route = closed?.route)
         // On a phone that shows a still picture of Zenith before its own frames, the card is up
         // from the start and only let go once the wait is over (CloseRules.cardFirst).
         val held = if (closed != null && CloseRules.cardFirst(plan, closed.route)) kotlinx.coroutines.CompletableDeferred<Unit>() else null
-        val comeBack: () -> Unit = {
-            scope.launch {
-                // Snap to exactly where the hold leaves off before letting go of it, so the hand-over
-                // from holding to animating happens between two frames with nothing visible in it.
-                homeSink.snapTo(1f)
-                holdSunk = false
-                homeSink.animateTo(0f, liveTuning.springOf(Tune.ReturnStiffness, Tune.ReturnDamping))
-                comeBackFromFoot = false
-            }
-        }
         val turn = ++forwardTurn[0]
         forward[0] = go@{
             // The app has come back: what Zenith kept of it, should it be started afresh, is spent.
@@ -1484,8 +1433,15 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             CloseMemory.spent(context)
             // Said in Settings as it goes, when the app's name is known even to a Zenith just started.
             if (closed != null || fromApp) logClose(closed, waited = plan != null)
-            // Brought back by a card, it comes forward when the card says (see closeIntoIcon).
-            if (sunk && !withCard) comeBack()
+            if (sunk) {
+                scope.launch {
+                    // Snap to exactly where the hold leaves off before letting go of it, so the hand-over
+                    // from holding to animating happens between two frames with nothing visible in it.
+                    homeSink.snapTo(1f)
+                    holdSunk = false
+                    homeSink.animateTo(0f, liveTuning.springOf(Tune.ReturnStiffness, Tune.ReturnDamping))
+                }
+            }
             closed ?: return@go
             when (closed.route) {
                 CloseRoute.None -> Unit
@@ -1505,27 +1461,17 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                     }
                 }
                 // Already up and waiting: let go of it.
-                CloseRoute.Card, CloseRoute.Picture -> if (held != null) {
-                    held.complete(Unit)
-                } else {
-                    closeIntoIcon(closed, bringHome = if (withCard) comeBack else null)
-                }
+                CloseRoute.Card, CloseRoute.Picture -> if (held != null) held.complete(Unit) else closeIntoIcon(closed)
             }
         }
         if (plan != null) {
-            // Empty from the first frame: everything is wound right back, and comes in from there,
-            // or with a card to bring it back is shown whole, sunk back, as the card goes up.
+            // Empty from the first frame: everything is wound right back, and comes in from there
+            // once the wait is over, as the app goes home into its icon.
             waitingForAndroid[0] = true
             arrivalDepth.floatValue = FlyIn.FULL
-            if (withCard) {
-                homeHidden[0] = true
-                arrivalPending[0] = false
-                holdSunk = true
-                comeBackFromFoot = true
-            }
-            // The card up now, full size, over the home screen sunk back behind it, so the still
-            // picture the phone shows of Zenith before its own frames is the app back on the screen.
-            if (held != null && closed != null) closeIntoIcon(closed, bringHome = comeBack, hold = held, holdMs = CloseRules.holdCap(plan))
+            // The card up now, full size, over the empty home screen, so the still picture the phone
+            // shows of Zenith before its own frames is the app back on the screen.
+            if (held != null && closed != null) closeIntoIcon(closed, hold = held, holdMs = CloseRules.holdCap(plan))
             val startedAt = android.os.SystemClock.uptimeMillis()
             val since = coveredAt[0]
             waitJob[0]?.cancel()
@@ -1598,7 +1544,6 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         card = target
         cardOpening = true
         closingCard = false
-        comeBackFromFoot = false
         // The icons nearest it make way, and the home screen zooms about it.
         HomeRipple.origin = target.from.center
         steerCard {
@@ -1665,7 +1610,6 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             card = target
             cardOpening = true
             closingCard = false
-            comeBackFromFoot = false
             HomeRipple.origin = target.from.center
             steerCard {
                 var opened = false
@@ -1706,7 +1650,6 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         // opening takes over from it.
         endWait()
         setOff()
-        revealHome()
         // One of Zenith's own apps opens here, inside Zenith.
         if (BuiltInApps.isBuiltIn(key)) {
             openBuiltIn(key)
@@ -1833,15 +1776,25 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             answer = null,
             at = android.os.SystemClock.uptimeMillis(),
         )
+        // Home as any app comes home: the home screen arrives round the icon it goes into, on the
+        // arrival chosen in Coming home, and comes forward as the card sets off. Behind the card it
+        // is wound back unseen. Over the drawer or a folder it only comes forward.
+        if (!over) {
+            arrivalDepth.floatValue = FlyIn.SETTLE
+            arrivalFrom[0] = spot?.bounds?.center
+            arrivalPending[0] = true
+            arrive()
+        }
         // Held, with nothing to wait for: the card is up, all of the screen, in this very frame.
-        closeIntoIcon(closed, bringHome = comeBack, hold = kotlinx.coroutines.CompletableDeferred(Unit), startAt = 1f)
+        closeIntoIcon(closed, hold = kotlinx.coroutines.CompletableDeferred(Unit), startAt = 1f, knock = !over)
+        comeBack()
         if (shot != null) {
             // The card is the app as it is now, so the app goes in the same frame and nothing is
             // seen between them.
             builtInUp = null
             builtInShown.snapTo(0f)
         } else {
-            // Over a card that is only its colour, it fades off it as the card sets off.
+            // Over a card that is only its glass, it fades off it as the card sets off.
             builtInShown.animateTo(0f, tween(BUILT_IN_FADE_MS))
             if (builtInUp == key) builtInUp = null
         }
@@ -1920,8 +1873,6 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                     waitJob[0]?.cancel()
                     waitJob[0] = null
                     waitingForAndroid[0] = false
-                    homeHidden[0] = false
-                    comeBackFromFoot = false
                     // Covered again before the last close was seen: it is dropped, its icon shown and
                     // the home screen let go of, at rest, so nothing is left waiting for it.
                     if (forward[0] != null) {
@@ -3125,20 +3076,12 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                     scaleY = scale
                     // It zooms about the icon the app came from, as far as asked, so the eye is
                     // carried into the app and out of it again at the same spot.
-                    // Back from an app after Android's own close, with a card going into the icon, it
-                    // comes forward about the middle of its foot instead, where Android's close left
-                    // the app, as Void's does (see comeForward).
                     val icon = HomeRipple.origin
                     val towards = if (depth != 0f && icon.isSpecified) t[Tune.HomePivot] else 0f
-                    transformOrigin = if (comeBackFromFoot && depth != 0f) {
-                        val (across, down) = CloseRules.comeBackPivot()
-                        androidx.compose.ui.graphics.TransformOrigin(across, down)
-                    } else {
-                        androidx.compose.ui.graphics.TransformOrigin(
-                            LaunchMotion.pivot(icon.x, size.width, towards),
-                            LaunchMotion.pivot(icon.y, size.height, towards),
-                        )
-                    }
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
+                        LaunchMotion.pivot(icon.x, size.width, towards),
+                        LaunchMotion.pivot(icon.y, size.height, towards),
+                    )
                     val sunk = depth.coerceIn(0f, 1f)
                     // Settings is glass over the wallpaper; the home screen is not seen through it.
                     alpha = (1f - 0.55f * drawerOpenBy) * (1f - t[Tune.HomeDim] * sunk) * (1f - covered)
@@ -3916,14 +3859,9 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                         val grown = cardProgress.value
                         CloseRules.closingAlpha(grown, closingFrom) *
                             (if (closingVanishes) CloseRules.vanishAlpha(grown) else 1f) *
-                            cardLeaving.value
+                            cardMelt.value
                     }
                 },
-                squash = { cardSquash.value },
-                ghost = closingCard,
-                // Bringing the home screen back with it, it goes into the icon where the icon is on the
-                // way. Off the screen it goes to the edge, which the home screen does not move.
-                homeZoom = { if (closingCard && comeBackFromFoot && !closingAway) homeZoom() else 1f },
             )
         }
 

@@ -49,6 +49,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -301,11 +302,11 @@ private fun StepButton(icon: ImageVector, says: String, enabled: Boolean, onClic
  * sums and the same springs as the real one ([LaunchMotion], [AnimationTuning]). Tap it to open,
  * tap again to close. Distances are scaled to its size, so what is seen here is what happens on
  * the real screen, only smaller. The blur is left out: it would cost more than a picture is worth.
- * Closing Into its icon, as on a Galaxy, the card fills the screen again, speeds into the icon and
- * lands squashed while the home screen comes forward about its foot (CloseRules.bringsHome).
- * Closing Plain, the card (if one is asked for) flies back and the icon lands; coming home
- * [liquid], the icons rise on the wave out from the app's icon as it closes ([LiquidArrival]),
- * with a band of its light running out with it.
+ * Closing, the app goes home on its glass, from the whole screen into its icon on the Shrinking
+ * spring, and the icon takes it with a jelly squish and a light, knocking its neighbours, while the
+ * home screen comes forward; closing Plain with no card, the icon lands on its own. Coming home
+ * [liquid], the icons rise on the wave out from the app's icon as it closes ([LiquidArrival]), with
+ * a band of its light running out with it.
  */
 @Composable
 private fun MotionPreview(tuning: AnimationTuning, closingPlain: Boolean, liquid: Boolean) {
@@ -325,10 +326,14 @@ private fun MotionPreview(tuning: AnimationTuning, closingPlain: Boolean, liquid
     val sink = remember { Animatable(0f) }
     /** The icon landing, 0 as it arrives to 1 settled. */
     val land = remember { Animatable(1f) }
-    /** A closing card landing squashed in its icon, springing back to 0, its shape. */
-    val squash = remember { Animatable(0f) }
-    /** Coming forward about the foot of the screen, behind a card going into its icon. */
-    var fromFoot by remember { mutableStateOf(false) }
+    /** The icon taking a closing app back: pressed in below 0, springing back to 0, its size. */
+    val gulp = remember { Animatable(0f) }
+    /** How solid a closing card still is as it melts into its icon. */
+    val melt = remember { Animatable(1f) }
+    /** A closing card on its way, its icon out of sight until it takes it. */
+    var held by remember { mutableStateOf(false) }
+    /** The card going home, on its glass, rather than opening. */
+    var going by remember { mutableStateOf(false) }
     val wave = remember { Animatable(0f) }
     /** The arrival clock coming home like liquid, at rest past its end. */
     val arrive = remember { Animatable(FlyIn.AT_REST) }
@@ -356,50 +361,23 @@ private fun MotionPreview(tuning: AnimationTuning, closingPlain: Boolean, liquid
             }
             if (open) {
                 returning = false
-                fromFoot = false
-                squash.snapTo(0f)
+                going = false
+                held = false
+                gulp.snapTo(0f)
+                melt.snapTo(1f)
                 land.snapTo(1f)
                 arrive.snapTo(FlyIn.AT_REST)
                 fly(1f)
             } else {
                 // On the phone Android takes the app's own window away. What Zenith draws is what
-                // follows. Into its icon: the card fills the screen again and goes into the icon,
-                // bringing the home screen forward with it once it is well on its way. Plain: the home
-                // screen forward, the card going back into the icon if one is asked for, the landing,
-                // and coming home like liquid everything else rising on the wave out from the icon.
+                // follows: the home screen coming forward, and coming home like liquid everything
+                // rising on the wave out from the icon; the app going home on its glass from the
+                // whole screen (or the size asked for), its icon taking it with a jelly squish and a
+                // light, and knocking its neighbours. Plain with no card: only the icon landing.
                 returning = true
                 sink.snapTo(1f)
                 val asked = t[Tune.CloseCard]
                 val from = if (closingPlain && asked <= CloseRules.CARD_OFF) 0f else CloseRules.cardStart(asked)
-                val intoIcon = !closingPlain && from > CloseRules.CARD_OFF
-                fromFoot = intoIcon
-                if (intoIcon) {
-                    rest(from)
-                    launch {
-                        snapshotFlow { grow.value }.first { it <= CloseRules.HOME_GOES_AT }
-                        sink.animateTo(0f, t.springOf(Tune.ReturnStiffness, Tune.ReturnDamping))
-                    }
-                    val into = tween<Float>(
-                        durationMillis = Math.round(t.ms(Tune.CloseTime)).coerceAtLeast(1),
-                        easing = androidx.compose.animation.core.Easing { CloseRules.intoIcon(it) },
-                    )
-                    launch { x.animateTo(0f, into) }
-                    launch { y.animateTo(0f, into) }
-                    grow.animateTo(0f, into)
-                    val amount = t[Tune.CloseSquash]
-                    if (amount > 0f) {
-                        val stiffness = t.stiffness(Tune.LandStiffness)
-                        val damping = t[Tune.LandDamping]
-                        squash.snapTo(0f)
-                        squash.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = damping, stiffness = stiffness, visibilityThreshold = CloseRules.SQUASH_REST),
-                            initialVelocity = LaunchMotion.knockVelocity(amount, stiffness, damping),
-                        )
-                    }
-                    // The card was the icon by the time it got there: nothing lands, nothing is knocked.
-                    return@launch
-                }
                 launch { sink.animateTo(0f, t.springOf(Tune.ReturnStiffness, Tune.ReturnDamping)) }
                 if (liquid) {
                     // How long it runs does not hang on where it starts or how far it has to go.
@@ -410,14 +388,7 @@ private fun MotionPreview(tuning: AnimationTuning, closingPlain: Boolean, liquid
                         arrive.snapTo(FlyIn.AT_REST)
                     }
                 }
-                if (from > CloseRules.CARD_OFF) {
-                    rest(from)
-                    val flight = launch { fly(0f) }
-                    snapshotFlow { grow.value }.first { it <= 0.03f }
-                    flight.cancel()
-                }
-                rest(0f)
-                launch {
+                fun knock() = launch {
                     val stiffness = t.stiffness(Tune.LandStiffness) * 0.6f
                     wave.snapTo(0f)
                     wave.animateTo(
@@ -426,6 +397,41 @@ private fun MotionPreview(tuning: AnimationTuning, closingPlain: Boolean, liquid
                         initialVelocity = LaunchMotion.knockVelocity(t[Tune.Ripple], stiffness, t[Tune.LandDamping]),
                     )
                 }
+                if (from > CloseRules.CARD_OFF) {
+                    going = true
+                    held = true
+                    melt.snapTo(1f)
+                    gulp.snapTo(0f)
+                    land.snapTo(1f)
+                    rest(from)
+                    val home = t.springOf(Tune.CloseStiffness, Tune.CloseDamping)
+                    val flight = launch {
+                        launch { x.animateTo(0f, home) }
+                        launch { y.animateTo(0f, home) }
+                        grow.animateTo(0f, home)
+                    }
+                    snapshotFlow { grow.value }.first { it <= CloseRules.GULP_AT }
+                    // The icon takes it: shown under it, squishing in and lighting up, while the card melts.
+                    held = false
+                    knock()
+                    launch {
+                        val stiffness = t.stiffness(Tune.LandStiffness)
+                        val damping = t[Tune.LandDamping]
+                        gulp.snapTo(0f)
+                        gulp.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = damping, stiffness = stiffness, visibilityThreshold = 0.002f),
+                            initialVelocity = LaunchMotion.knockVelocity(-t[Tune.CloseJelly], stiffness, damping),
+                        )
+                    }
+                    melt.animateTo(0f, tween(CloseRules.MELT_MS, easing = androidx.compose.animation.core.LinearEasing))
+                    flight.cancel()
+                    rest(0f)
+                    going = false
+                    return@launch
+                }
+                rest(0f)
+                knock()
                 land.snapTo(0f)
                 land.animateTo(1f, t.springOf(Tune.LandStiffness, Tune.LandDamping))
             }
@@ -459,15 +465,10 @@ private fun MotionPreview(tuning: AnimationTuning, closingPlain: Boolean, liquid
             val depth = if (returning) sink.value.coerceIn(-0.12f, 1f) else grow.value.coerceIn(0f, 1f)
             val zoom = 1f + (t[Tune.HomeScale] - 1f) * depth
             val towards = if (depth != 0f) t[Tune.HomePivot] else 0f
-            val (footX, footY) = CloseRules.comeBackPivot()
-            val pivot = if (fromFoot && returning) {
-                Offset(size.width * footX, size.height * footY)
-            } else {
-                Offset(
-                    size.width * LaunchMotion.pivot(target.x, size.width, towards),
-                    size.height * LaunchMotion.pivot(target.y, size.height, towards),
-                )
-            }
+            val pivot = Offset(
+                size.width * LaunchMotion.pivot(target.x, size.width, towards),
+                size.height * LaunchMotion.pivot(target.y, size.height, towards),
+            )
             val dim = 1f - t[Tune.HomeDim] * depth.coerceIn(0f, 1f)
             val pushed = (if (returning) 0f else t[Tune.IconPush] * grow.value.coerceIn(0f, 1f)) + wave.value
             val reach = 150f * dp
@@ -485,7 +486,7 @@ private fun MotionPreview(tuning: AnimationTuning, closingPlain: Boolean, liquid
                 null
             }
 
-            fun drawIcon(centre: Offset, colour: Color, scale: Float = 1f, alpha: Float = 1f) {
+            fun drawIcon(centre: Offset, colour: Color, scale: Float = 1f, alpha: Float = 1f, light: Float = 0f) {
                 var grown = scale
                 var shown = alpha
                 var moved = centre
@@ -506,6 +507,19 @@ private fun MotionPreview(tuning: AnimationTuning, closingPlain: Boolean, liquid
                     size = Size(side, side),
                     cornerRadius = CornerRadius(side * 0.26f),
                 )
+                // Lit from its middle, as an icon taking a closing app back is.
+                if (light > 0f) {
+                    drawCircle(
+                        Brush.radialGradient(
+                            0f to Color.White.copy(alpha = PREVIEW_JELLY_LIGHT * light * shown),
+                            1f to Color.Transparent,
+                            center = at,
+                            radius = side * 0.62f,
+                        ),
+                        radius = side * 0.62f,
+                        center = at,
+                    )
+                }
             }
 
             // The band of light running out with the wave, as soft on the wallpaper as on the phone.
@@ -539,47 +553,66 @@ private fun MotionPreview(tuning: AnimationTuning, closingPlain: Boolean, liquid
             }
             for (col in 0 until columns) drawIcon(Offset(cell * (col + 0.5f), size.height * 0.92f), plain)
 
-            // The app's own icon: out of sight under a card, landing once the card has gone. A card
-            // going into its icon is the icon by the time it gets there, squashed for a moment.
-            val covered = grow.value > 0.002f || squash.isRunning
-            if (!covered) {
+            // The app's own icon: out of sight under a card opening out of it or on its way home to it,
+            // then taking the card back with a jelly squish and a light; with no card, landing on its own.
+            val opening = !returning && grow.value > 0.002f
+            if (!held && !opening) {
                 val landed = land.value
                 val fade = t[Tune.LandFade]
+                val taken = 1f + gulp.value
                 drawIcon(
                     target, palette.accent,
-                    scale = t[Tune.LandScale] - (t[Tune.LandScale] - 1f) * landed,
+                    scale = (t[Tune.LandScale] - (t[Tune.LandScale] - 1f) * landed) * taken,
                     alpha = ((1f - fade) + fade * 1.6f * landed).coerceIn(0f, 1f),
+                    light = CloseRules.gulpLight(gulp.value, t[Tune.CloseJelly]),
                 )
-            } else {
-                // Bringing the home screen back with it, the card goes into the icon where the icon is
-                // on the way, and moves with it as the home screen comes forward.
+            }
+            // The card: opening out of the icon, or going home on its glass and melting into it.
+            val solid = if (going) melt.value else 1f
+            if (grow.value > 0.002f && solid > 0.003f) {
                 val rest = Rect(target.x - icon / 2f, target.y - icon / 2f, target.x + icon / 2f, target.y + icon / 2f)
-                val into = if (fromFoot && returning) CloseRules.fromFoot(rest, zoom, size.width, size.height) else rest
                 val frame = LaunchMotion.frame(
-                    into.left, into.top, into.right, into.bottom,
+                    rest.left, rest.top, rest.right, rest.bottom,
                     size.width, size.height,
                     x.value.coerceIn(-0.2f, 1.2f), y.value.coerceIn(-0.2f, 1.2f), grow.value.coerceIn(0f, 1.06f),
                     t[Tune.OpenArc] * dp,
-                    into.width * 0.26f, t[Tune.OpenCorner] * dp,
-                    squash = squash.value,
+                    rest.width * 0.26f, t[Tune.OpenCorner] * dp,
                 )
-                drawRoundRect(
-                    brush = Brush.linearGradient(listOf(palette.accent, palette.accentAlt)),
-                    topLeft = Offset(frame.left, frame.top),
-                    size = Size(frame.width, frame.height),
-                    cornerRadius = CornerRadius(frame.radius),
-                )
-                // The logo in the middle of it, growing more slowly than the card. Going into the icon
-                // the card is the icon here, which has none.
-                val logo = icon * 0.5f + (t[Tune.OpenLogo] * dp - icon * 0.5f) * grow.value.coerceIn(0f, 1f)
-                if (!fromFoot || !returning) {
+                val topLeft = Offset(frame.left, frame.top)
+                val cardSize = Size(frame.width, frame.height)
+                val corner = CornerRadius(frame.radius)
+                if (going) {
+                    // Glass in the app's colour: its coat thick while it fills the screen and thinning
+                    // as it shrinks, the wallpaper showing through, and a rim catching the light.
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.85f),
-                        topLeft = Offset(frame.centreX - logo / 2f, frame.centreY - logo / 2f),
-                        size = Size(logo, logo),
-                        cornerRadius = CornerRadius(logo * 0.26f),
+                        color = palette.accent.copy(alpha = CloseRules.coatAt(grow.value) * solid),
+                        topLeft = topLeft,
+                        size = cardSize,
+                        cornerRadius = corner,
+                    )
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.55f * solid),
+                        topLeft = topLeft,
+                        size = cardSize,
+                        cornerRadius = corner,
+                        style = Stroke(width = 1.4f * dp),
+                    )
+                } else {
+                    drawRoundRect(
+                        brush = Brush.linearGradient(listOf(palette.accent, palette.accentAlt)),
+                        topLeft = topLeft,
+                        size = cardSize,
+                        cornerRadius = corner,
                     )
                 }
+                // The logo in the middle of it, growing more slowly than the card.
+                val logo = icon * 0.5f + (t[Tune.OpenLogo] * dp - icon * 0.5f) * grow.value.coerceIn(0f, 1f)
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.85f * solid),
+                    topLeft = Offset(frame.centreX - logo / 2f, frame.centreY - logo / 2f),
+                    size = Size(logo, logo),
+                    cornerRadius = CornerRadius(logo * 0.26f),
+                )
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -590,3 +623,6 @@ private fun MotionPreview(tuning: AnimationTuning, closingPlain: Boolean, liquid
 /** How wide the light of a liquid wave is in the preview, in the real screen's dp, and how bright on its wallpaper. */
 private const val PREVIEW_BAND_DP = 36f
 private const val PREVIEW_LIGHT = 0.22f
+
+/** How bright an icon taking a closing app back is lit at its brightest in the preview, as white. */
+private const val PREVIEW_JELLY_LIGHT = 0.5f

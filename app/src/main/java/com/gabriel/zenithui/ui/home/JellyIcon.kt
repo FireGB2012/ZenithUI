@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import com.gabriel.zenithui.ui.theme.GlassMotion
@@ -28,14 +29,30 @@ import com.gabriel.zenithui.ui.theme.glassPress
  * lets go of the press, so no icon is left squashed. The light is drawn over the icon's own pixels,
  * inside [shape], and only while it shows.
  *
+ * The same jelly takes an app back as it closes into the icon: given the app's key as [landing], the
+ * icon squishes in as the app's card all but fills it, lights up from its middle, and springs back
+ * ([AppLanding.gulp]), the light and any finger on it squishing with it.
+ *
  * It goes after `launchOrigin`, which then measures the icon at rest, so an app still opens out of
  * its icon however squashed the icon was as it was tapped.
  */
 @Composable
-fun Modifier.jellyIcon(shape: Shape): Modifier {
+fun Modifier.jellyIcon(shape: Shape, landing: String? = null): Modifier {
     val scope = rememberCoroutineScope()
     val light = remember { PressLight(scope) }
     return this
+        .then(
+            if (landing != null) {
+                Modifier.graphicsLayer {
+                    // Read here, while drawing, so the squish moves without composing anything.
+                    val taken = AppLanding.iconScaleFor(landing)
+                    scaleX = taken
+                    scaleY = taken
+                }
+            } else {
+                Modifier
+            }
+        )
         .glassPress(GlassMotion.Jelly, haptic = false)
         .pointerInput(light) {
             // Watches the finger without taking it, as the press does: the tap, the hold and the
@@ -77,6 +94,19 @@ fun Modifier.jellyIcon(shape: Shape): Modifier {
                         ),
                     )
                 }
+                // Taking a closing app back: lit from its middle as far as its jelly has it pressed in.
+                val taken = if (landing != null) AppLanding.lightFor(landing) else 0f
+                if (taken > 0f) {
+                    drawOutline(
+                        outline,
+                        Brush.radialGradient(
+                            0f to Color.White.copy(alpha = JELLY_LIGHT * taken),
+                            1f to Color.Transparent,
+                            center = center,
+                            radius = (size.maxDimension * JELLY_TAKEN_REACH).coerceAtLeast(1f),
+                        ),
+                    )
+                }
             }
         }
 }
@@ -90,3 +120,6 @@ private const val JELLY_LIGHT = 0.42f
  */
 private const val JELLY_LIGHT_BASE = 0.3f
 private const val JELLY_LIGHT_SPREAD = 1.4f
+
+/** How far the light of an icon taking a closing app back reaches from its middle: most of the icon. */
+private const val JELLY_TAKEN_REACH = 0.85f

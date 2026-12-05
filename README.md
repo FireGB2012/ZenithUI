@@ -565,17 +565,21 @@ numbers it all runs on).
   Android plays its own close of the app first, over Zenith, so the home screen waits for it, empty,
   until Android says it is over (`AndroidClose`, `specs/2026-11-16-waiting-for-androids-close-design.md`;
   before Android 14 the usual length for that make of phone). Advanced animation settings → *Wait
-  for Android's close* sets it by hand. Then it closes the way the Void launcher does
-  (`specs/2026-11-17-closing-like-void-design.md`): the card fills the whole screen, the app's icon
-  blown up faintly on it, sits for a beat, and goes into the icon faster and faster
-  (`CloseRules.intoIcon`, *Shrinking time*), landing squashed and springing back to the icon's shape
-  (*Squash as it lands*, on the landing's spring). It is the icon by then, and gives way to it in
-  90 ms: no landing, no ripple, and the icon's name stays on show throughout. The home screen comes
-  back with it (`CloseRules.bringsHome`): whole behind the card from its first frame, sunk back, and
-  coming forward about the middle of its foot as the card lands, with no arrival of its own; the
-  card goes into the icon where it is drawn on the way, and moves with it (`CloseRules.fromFoot`).
+  for Android's close* sets it by hand. Then the app goes home in glass
+  (`specs/2026-12-05-closing-in-glass-design.md`): the card fills the whole screen as a pane of
+  Zenith's Liquid Glass in the app's own colour, its logo on it, the coat of colour thick while it
+  fills the screen and thinning as it shrinks (`CloseRules.coatAt`), so the app turns back into
+  glass on its way. It goes on a spring of its own, its size and its middle together (*Shrinking
+  stiffness* and *damping*), setting off at once and slowing as it gets there. As it all but fills
+  the icon (`CloseRules.GULP_AT`) the icon takes it: shown under it, it squishes in with the jelly
+  every icon has under a finger, lights up from its middle and springs back on the landing's spring
+  (*Jelly as it lands*, `AppLanding.gulp`), while the card melts into it in 110 ms and the icons
+  round it are knocked back and swing home. The icon's name stays on show throughout, and the icon
+  is not knocked about by its own knock. The home screen comes home round it the way Coming home
+  says, liquid by default, its wave starting at the icon, and comes forward about that icon.
   One UI asks where the icon is too, and then closes the app into the middle of the screen whatever
-  it is told, so a Galaxy is not answered (`AndroidClose.followsHandshake`). It keeps Zenith out of
+  it is told, so a Galaxy is not answered (`AndroidClose.followsHandshake`,
+  `specs/2026-11-17-closing-on-one-ui-design.md`). It keeps Zenith out of
   sight through its own close and shows a still picture of it before Zenith's own frames, about
   0.55 s after it is back, so there the card goes up at once, full size, and waits, the still
   picture being the app back on the screen, and it sets off no sooner than 0.6 s

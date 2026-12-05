@@ -51,6 +51,10 @@ class AnimationTuningTest {
         assertEquals(320f, classic[Tune.ReturnStiffness], 0f)
         assertEquals(0.72f, classic[Tune.ReturnDamping], 0f)
         assertEquals(0f, classic[Tune.CloseCard], 0f)
+        // One spring for everything, the close too, and an icon that takes it back still.
+        assertEquals(300f, classic[Tune.CloseStiffness], 0f)
+        assertEquals(0.8f, classic[Tune.CloseDamping], 0f)
+        assertEquals(0f, classic[Tune.CloseJelly], 0f)
         assertEquals(1.22f, classic[Tune.LandScale], 0f)
         assertEquals(380f, classic[Tune.LandStiffness], 0f)
         assertEquals(0.5f, classic[Tune.LandDamping], 0f)
@@ -147,10 +151,10 @@ class AnimationTuningTest {
     @Test
     fun `with movement reduced nothing swings, bounces, curves or zooms`() {
         val calm = AnimationTuning.Reduced
-        for (tune in listOf(Tune.OpenXDamping, Tune.OpenYDamping, Tune.OpenSizeDamping, Tune.ReturnDamping, Tune.LandDamping)) {
+        for (tune in listOf(Tune.OpenXDamping, Tune.OpenYDamping, Tune.OpenSizeDamping, Tune.ReturnDamping, Tune.LandDamping, Tune.CloseDamping)) {
             assertTrue(tune.id, calm[tune] >= 1f)
         }
-        assertEquals(0f, calm[Tune.CloseSquash], 0f)
+        assertEquals(0f, calm[Tune.CloseJelly], 0f)
         assertEquals(0f, calm[Tune.OpenArc], 0f)
         assertEquals(1f, calm[Tune.HomeScale], 0f)
         assertEquals(0f, calm[Tune.HomeBlur], 0f)
@@ -176,8 +180,9 @@ class AnimationTuningTest {
         assertEquals("Auto", Tune.CloseCard.show(0.004f))
         assertEquals("60%", Tune.CloseCard.show(0.6f))
         assertEquals("92%", Tune.ClosePicture.show(0.92f))
-        assertEquals("280 ms", Tune.CloseTime.show(280f))
-        assertEquals("30%", Tune.CloseSquash.show(0.3f))
+        assertEquals("300", Tune.CloseStiffness.show(300f))
+        assertEquals("0.86", Tune.CloseDamping.show(0.86f))
+        assertEquals("12%", Tune.CloseJelly.show(0.12f))
         // Waiting for Android's own close: as long as Android says, or as long as set.
         assertEquals("Auto", Tune.CloseWait.show(0f))
         assertEquals("Auto", Tune.CloseWait.show(4f))
@@ -203,29 +208,52 @@ class AnimationTuningTest {
     }
 
     @Test
-    fun `the card shrinking back into its icon has a time of its own, and lands a little flattened`() {
+    fun `the card goes back into its icon on a spring of its own, and the icon takes it with a jelly squish`() {
         val close = Tune.entries.filter { it.group == TuneGroup.Close }
-        // After where it starts from, and before the landing, whose spring its squash springs back on.
-        assertEquals(close.indexOf(Tune.ClosePicture) + 1, close.indexOf(Tune.CloseTime))
-        assertEquals(close.indexOf(Tune.CloseTime) + 1, close.indexOf(Tune.CloseSquash))
-        assertEquals(close.indexOf(Tune.CloseSquash) + 1, close.indexOf(Tune.LandScale))
-        // About as long as Void's takes to get into its icon.
-        assertEquals(TuneUnit.Ms, Tune.CloseTime.unit)
-        assertTrue(Tune.CloseTime.own in 220f..340f)
-        // Zenith's own lands flattened, as Void's does; Bouncy more, Fluid and Dynamic less, Classic not at all.
-        val own = AnimationTuning()[Tune.CloseSquash]
-        assertTrue(own >= 0.2f)
-        assertTrue(AnimationTuning.of(AnimationPreset.Bouncy)[Tune.CloseSquash] > own)
-        assertTrue(AnimationTuning.of(AnimationPreset.Fluid)[Tune.CloseSquash] < own)
-        assertTrue(AnimationTuning.of(AnimationPreset.Dynamic)[Tune.CloseSquash] < own)
-        assertEquals(0f, AnimationTuning.of(AnimationPreset.Classic)[Tune.CloseSquash], 0f)
-        // Never flatter than half its icon.
-        assertTrue(Tune.CloseSquash.max <= 0.5f)
-        // Calm is longer; the speed runs it as it runs every other time, so Dynamic is quicker and Sweet slower.
-        assertTrue(AnimationTuning.of(AnimationPreset.Fluid)[Tune.CloseTime] > Tune.CloseTime.own)
-        assertEquals(Tune.CloseTime.own / 2f, AnimationTuning().paced(2f).ms(Tune.CloseTime), 0.01f)
-        assertTrue(AnimationTuning.of(AnimationPreset.Dynamic).ms(Tune.CloseTime) < Tune.CloseTime.own)
-        assertTrue(AnimationTuning.of(AnimationPreset.Sweet).ms(Tune.CloseTime) > Tune.CloseTime.own)
+        // After where it starts from, and before the landing, whose spring the jelly springs back on.
+        assertEquals(close.indexOf(Tune.ClosePicture) + 1, close.indexOf(Tune.CloseStiffness))
+        assertEquals(close.indexOf(Tune.CloseStiffness) + 1, close.indexOf(Tune.CloseDamping))
+        assertEquals(close.indexOf(Tune.CloseDamping) + 1, close.indexOf(Tune.CloseJelly))
+        assertEquals(close.indexOf(Tune.CloseJelly) + 1, close.indexOf(Tune.LandScale))
+        // A spring like every other: it sets off at once and slows as it gets there, with barely a
+        // swing past the icon's size, so the icon is not kept waiting.
+        assertEquals(TuneUnit.Plain, Tune.CloseStiffness.unit)
+        assertEquals(TuneUnit.Ratio, Tune.CloseDamping.unit)
+        val own = AnimationTuning()
+        assertTrue(own[Tune.CloseDamping] in 0.8f..0.95f)
+        assertTrue(own[Tune.CloseStiffness] in 220f..420f)
+        // A squish an icon can take: Zenith's own is seen, never more than a third of the icon.
+        assertEquals(TuneUnit.Percent, Tune.CloseJelly.unit)
+        assertTrue(own[Tune.CloseJelly] in 0.06f..0.2f)
+        assertTrue(Tune.CloseJelly.max <= 0.3f)
+        // Bouncy squishes more and swings more; Fluid and Dynamic squish less and never swing;
+        // Classic takes it back still.
+        val bouncy = AnimationTuning.of(AnimationPreset.Bouncy)
+        assertTrue(bouncy[Tune.CloseJelly] > own[Tune.CloseJelly])
+        assertTrue(bouncy[Tune.CloseDamping] < own[Tune.CloseDamping])
+        for (calm in listOf(AnimationPreset.Fluid, AnimationPreset.Dynamic)) {
+            val tuning = AnimationTuning.of(calm)
+            assertTrue(calm.id, tuning[Tune.CloseJelly] < own[Tune.CloseJelly])
+            assertTrue(calm.id, tuning[Tune.CloseDamping] >= 0.95f)
+        }
+        assertEquals(0f, AnimationTuning.of(AnimationPreset.Classic)[Tune.CloseJelly], 0f)
+        // The speed runs it as it runs every other spring: Dynamic quicker, Sweet slower.
+        assertTrue(AnimationTuning.of(AnimationPreset.Dynamic).stiffness(Tune.CloseStiffness) > own.stiffness(Tune.CloseStiffness))
+        assertTrue(AnimationTuning.of(AnimationPreset.Sweet).stiffness(Tune.CloseStiffness) < own.stiffness(Tune.CloseStiffness))
+    }
+
+    @Test
+    fun `numbers the close had before are kept as they were saved, and change nothing`() {
+        // Moved by hand on an earlier Zenith: the time the card took and how flat it landed.
+        val saved = JSONObject("""{"preset":"zenith","speed":0,"changed":{"closeTime":330,"closeSquash":0.4,"ripple":20}}""")
+        val tuning = AnimationTuning.fromJson(saved)
+        assertEquals(330f, tuning.changed["closeTime"])
+        assertEquals(0.4f, tuning.changed["closeSquash"])
+        assertEquals(20f, tuning[Tune.Ripple], 0f)
+        // Neither is a number of this close any more, so neither makes the tuning custom.
+        assertEquals(null, Tune.byId("closeTime"))
+        assertEquals(null, Tune.byId("closeSquash"))
+        assertFalse(AnimationTuning.fromJson(JSONObject("""{"preset":"zenith","changed":{"closeTime":330,"closeSquash":0.4}}""")).custom)
     }
 
     @Test

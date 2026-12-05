@@ -61,7 +61,7 @@ class CloseRulesTest {
     }
 
     @Test
-    fun `back from an app the card fills the screen again unless it is set to a size, as Void's does`() {
+    fun `back from an app the card starts from the whole screen unless it is set to a size`() {
         // The app as it was left, going back into its icon: Android's own close has taken the app
         // away by the time it starts (AndroidClose), so it does not carry on from part way.
         assertEquals(1f, CloseRules.CARD_START, 0f)
@@ -74,126 +74,59 @@ class CloseRulesTest {
     }
 
     @Test
-    fun `the icon on a closing card is as wide as the card, faint while it fills the screen and solid once it is small`() {
-        // As wide as the card at the icon, and a little wider than it at full size.
-        assertEquals(168f, CloseRules.ghostSide(168f, 0f), 0.01f)
-        assertEquals(1080f * CloseRules.GHOST_SPAN, CloseRules.ghostSide(1080f, 1f), 0.01f)
-        assertTrue(CloseRules.GHOST_SPAN in 1f..1.3f)
-        // A spring carrying it a little past the icon: as wide as the card, no narrower.
-        assertEquals(170f, CloseRules.ghostSide(170f, -0.02f), 0.01f)
-        // Faint at full size, a ghost of the icon, and solid from GHOST_SOLID down.
-        assertEquals(CloseRules.GHOST_FAINT, CloseRules.ghostAlpha(1f), 0.0001f)
-        assertTrue(CloseRules.GHOST_FAINT in 0.01f..0.15f)
-        assertEquals(1f, CloseRules.ghostAlpha(CloseRules.GHOST_SOLID), 0.0001f)
-        assertEquals(1f, CloseRules.ghostAlpha(0f), 0f)
-        assertEquals(1f, CloseRules.ghostAlpha(-0.03f), 0f)
-        assertEquals(CloseRules.GHOST_FAINT, CloseRules.ghostAlpha(1.04f), 0.0001f)
-        // Coming in steadily as the card shrinks, never fading back.
+    fun `the glass a closing app goes home on wears its colour thickly while it fills the screen, and turns to glass as it shrinks`() {
+        assertEquals(CloseRules.COAT_FULL, CloseRules.coatAt(1f), 0.0001f)
+        assertEquals(CloseRules.COAT_ICON, CloseRules.coatAt(0f), 0.0001f)
+        // Thick enough at full size to read as the app, thin enough at its icon to read as glass.
+        assertTrue(CloseRules.COAT_FULL in 0.75f..0.95f)
+        assertTrue(CloseRules.COAT_ICON in 0.4f..0.7f)
+        // A spring carrying it a little past either end changes nothing.
+        assertEquals(CloseRules.COAT_FULL, CloseRules.coatAt(1.05f), 0.0001f)
+        assertEquals(CloseRules.COAT_ICON, CloseRules.coatAt(-0.03f), 0.0001f)
+        // Thinning steadily all the way in, never thickening again.
         var last = 2f
-        for (i in 0..100) {
-            val alpha = CloseRules.ghostAlpha(i / 100f)
-            assertTrue(alpha <= last)
-            last = alpha
+        for (i in 100 downTo 0) {
+            val coat = CloseRules.coatAt(i / 100f)
+            assertTrue(coat <= last)
+            last = coat
         }
     }
 
     @Test
-    fun `it goes into its icon slowly at first, the app back for a beat, then faster all the way in, landing with a bump`() {
-        assertEquals(0f, CloseRules.intoIcon(0f), 0f)
-        assertEquals(1f, CloseRules.intoIcon(1f), 0f)
-        assertEquals(0f, CloseRules.intoIcon(-0.1f), 0f)
-        assertEquals(1f, CloseRules.intoIcon(1.2f), 0f)
-        // A third of the way through its time it has barely moved; half way, an eighth of its way,
-        // as Void's card, still nearly the whole screen, is about to go.
-        assertTrue(CloseRules.intoIcon(1f / 3f) < 0.05f)
-        assertEquals(0.125f, CloseRules.intoIcon(0.5f), 0.001f)
-        // Faster and faster: each step covers more than the one before, and the last, as it lands,
-        // three times as much as an even pace would.
-        var last = 0f
-        var step = 0f
-        for (i in 1..100) {
-            val now = CloseRules.intoIcon(i / 100f)
-            assertTrue(now - last >= step)
-            step = now - last
-            last = now
-        }
-        assertEquals(3f, (CloseRules.intoIcon(1f) - CloseRules.intoIcon(0.999f)) / 0.001f, 0.01f)
+    fun `the icon takes the card as it all but fills it, and the card melts into it in a few frames`() {
+        // Near enough that the card is about the icon's size, not so near that the spring's last
+        // creep keeps the icon waiting.
+        assertTrue(CloseRules.GULP_AT in 0.005f..0.05f)
+        assertTrue(CloseRules.MELT_MS in 60..200)
     }
 
     @Test
-    fun `the home screen starts forward once the card is well on its way, so it is seen coming forward as the card lands`() {
-        // Any sooner and it is over behind the card before it is seen, as Void's is not; any later
-        // and it sits there sunk back with the card all but gone.
-        assertTrue(CloseRules.HOME_GOES_AT in 0.5f..0.9f)
+    fun `an icon taking a closing app lights up as far as it is pressed in, and not as it bounces back`() {
+        assertEquals(0f, CloseRules.gulpLight(0f, 0.12f), 0f)
+        assertEquals(1f, CloseRules.gulpLight(-0.12f, 0.12f), 0.0001f)
+        assertEquals(0.5f, CloseRules.gulpLight(-0.06f, 0.12f), 0.0001f)
+        // Springing back a little past its size it is dark again.
+        assertEquals(0f, CloseRules.gulpLight(0.02f, 0.12f), 0f)
+        // A spring sent a hair past its mark is no brighter than at the mark.
+        assertEquals(1f, CloseRules.gulpLight(-0.13f, 0.12f), 0f)
+        // With no jelly at all there is no light either.
+        assertEquals(0f, CloseRules.gulpLight(-0.05f, 0f), 0f)
     }
 
     @Test
-    fun `the home screen comes forward about the middle of its foot, where Android's own close left the app`() {
-        val (across, down) = CloseRules.comeBackPivot()
-        assertEquals(0.5f, across, 0f)
-        assertTrue(down in 0.8f..0.95f)
-    }
-
-    @Test
-    fun `the card goes into its icon where it is drawn while the home screen comes forward about its foot`() {
-        // Mail's icon on a 1233 by 2673 screen, at rest.
-        val rest = Rect(656f, 980f, 865f, 1189f)
-        // At rest it is where it is.
-        assertEquals(rest, CloseRules.fromFoot(rest, zoom = 1f, width = 1233f, height = 2673f))
-        // Sunk back to 90%, an icon above the foot is drawn lower, nearer it, and smaller.
-        val sunk = CloseRules.fromFoot(rest, zoom = 0.9f, width = 1233f, height = 2673f)
-        val footY = 2673f * CloseRules.HOME_FOOT
-        assertEquals(footY + (rest.center.y - footY) * 0.9f, sunk.center.y, 0.01f)
-        assertEquals(616.5f + (rest.center.x - 616.5f) * 0.9f, sunk.center.x, 0.01f)
-        assertEquals(rest.width * 0.9f, sunk.width, 0.01f)
-        assertEquals(rest.height * 0.9f, sunk.height, 0.01f)
-        assertTrue(sunk.center.y > rest.center.y)
-        // A little past its size, as the home screen's spring carries it, it is drawn a little higher.
-        assertTrue(CloseRules.fromFoot(rest, zoom = 1.01f, width = 1233f, height = 2673f).center.y < rest.center.y)
-        // Something at the foot itself stays put, whatever the zoom.
-        val atFoot = Rect(600f, footY - 10f, 633f, footY + 10f)
-        assertEquals(atFoot.center.y, CloseRules.fromFoot(atFoot, zoom = 0.9f, width = 1233f, height = 2673f).center.y, 0.01f)
-    }
-
-    @Test
-    fun `after Android's own close a card brings the home screen with it, and nothing else does`() {
-        assertTrue(CloseRules.bringsHome(waited = true, route = CloseRoute.Card))
-        assertTrue(CloseRules.bringsHome(waited = true, route = CloseRoute.Picture))
-        // Not waited for (Android's window going into the icon, movement reduced): it arrives as ever.
-        assertFalse(CloseRules.bringsHome(waited = false, route = CloseRoute.Card))
-        assertFalse(CloseRules.bringsHome(waited = false, route = CloseRoute.Picture))
-        // Only the icon landing, Android's window, or nothing of Zenith's: it arrives on its own.
-        assertFalse(CloseRules.bringsHome(waited = true, route = CloseRoute.Land))
-        assertFalse(CloseRules.bringsHome(waited = true, route = CloseRoute.Handshake))
-        assertFalse(CloseRules.bringsHome(waited = true, route = CloseRoute.None))
-        assertFalse(CloseRules.bringsHome(waited = true, route = null))
-    }
-
-    @Test
-    fun `the card goes up at once only to bring the home screen back after a wait, on a phone that shows Zenith late`() {
+    fun `the card goes up at once and waits only on a phone that shows Zenith late, for a card or a picture`() {
         val late = AndroidClose.Plan(atLeastMs = 600, atMostMs = 900, listens = true, cardFirst = true)
         val prompt = AndroidClose.Plan(atLeastMs = 400, atMostMs = 800, listens = true)
         assertTrue(CloseRules.cardFirst(late, CloseRoute.Card))
         assertTrue(CloseRules.cardFirst(late, CloseRoute.Picture))
         // A phone that shows Zenith as it is: the home screen waits empty, and the card goes up after.
         assertFalse(CloseRules.cardFirst(prompt, CloseRoute.Card))
+        assertFalse(CloseRules.cardFirst(prompt, CloseRoute.Picture))
         // Nothing waited for (movement reduced, Android's animations off): no card held up either.
         assertFalse(CloseRules.cardFirst(null, CloseRoute.Card))
         for (route in listOf(CloseRoute.Land, CloseRoute.Handshake, CloseRoute.None, null)) {
             assertFalse("$route", CloseRules.cardFirst(late, route))
         }
-    }
-
-    @Test
-    fun `its squash comes to rest within a pixel, so it is never seen to jump back into shape`() {
-        // On the biggest icon a phone shows, about 230 pixels; Compose's own, 0.01, is two of them or more.
-        assertTrue(CloseRules.SQUASH_REST > 0f)
-        assertTrue(CloseRules.SQUASH_REST * 230f <= 1.5f)
-    }
-
-    @Test
-    fun `the card gives way to the icon under it in a few frames, neither a cut nor a fade to watch`() {
-        assertTrue(CloseRules.HAND_OVER_MS in 50..150)
     }
 
     @Test
@@ -232,9 +165,9 @@ class CloseRulesTest {
     }
 
     @Test
-    fun `one that fills the screen is solid from its first frame, the app back as it was left, as Void's is`() {
-        // Over nothing but the wallpaper, after Android's own close: faded in, the home screen
-        // brought back behind it would show through it for its first frames.
+    fun `one that fills the screen is solid from its first frame, the app back as it was left`() {
+        // Held up full size while a phone that shows Zenith late shows a still picture of it: faded
+        // in, that picture would be the empty home screen behind it.
         assertEquals(1f, CloseRules.closingAlpha(1f, from = 1f), 0f)
         assertEquals(1f, CloseRules.closingAlpha(1.03f, from = 1f), 0f)
         assertEquals(1f, CloseRules.closingAlpha(0.5f, from = 1f), 0f)

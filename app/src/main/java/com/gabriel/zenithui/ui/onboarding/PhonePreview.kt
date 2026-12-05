@@ -82,7 +82,9 @@ import com.gabriel.zenithui.ui.home.LiquidSpot
 import com.gabriel.zenithui.ui.home.LiquidWave
 import com.gabriel.zenithui.ui.home.OnWallpaper
 import com.gabriel.zenithui.ui.home.STANDARD_ICON_SIZE
-import com.gabriel.zenithui.ui.home.SearchPill
+import com.gabriel.zenithui.ui.home.PageDots
+import com.gabriel.zenithui.ui.home.SearchKey
+import com.gabriel.zenithui.ui.home.atBandEnd
 import com.gabriel.zenithui.ui.home.SlotArrangement
 import com.gabriel.zenithui.ui.home.arriveOn
 import com.gabriel.zenithui.ui.theme.LocalPalette
@@ -423,17 +425,26 @@ private fun MiniHome(
                     }
                 }
 
-                // Search, the pill in the middle of its band, as on the home screen. A picture of it
-                // only: its semantics are cleared at the head of its chain, so TalkBack is not
-                // offered a button that does nothing, or the word on it.
+                // The page dots in the middle of their band, as on the home screen, and with no dock
+                // the Search key at its end. A picture only: the key's semantics are cleared at the
+                // head of its chain, so TalkBack is not offered a button that does nothing.
+                val docked = settings.showDock
                 Box(
                     Modifier.fillMaxWidth().height(HomeGeometry.SEARCH_BAND_DP.dp).miniArriving(arrival, phone),
                     contentAlignment = Alignment.Center,
                 ) {
-                    SearchPill(onOpen = {}, dots = { 0f }, pageCount = 1, position = { 0f }, modifier = Modifier.clearAndSetSemantics {})
+                    PageDots(pageCount = 1, position = { 0f }, modifier = Modifier.fillMaxSize())
+                    if (!docked) {
+                        SearchKey(
+                            size = HomeGeometry.SEARCH_BAND_KEY_DP.dp,
+                            onOpen = {},
+                            enabled = false,
+                            modifier = Modifier.clearAndSetSemantics {}.atBandEnd(page, HomeGeometry.SEARCH_BAND_KEY_DP.dp),
+                        )
+                    }
                 }
 
-                if (settings.showDock && dock.isNotEmpty()) {
+                if (docked) {
                     // On the wallpaper, as the real dock is, so its slab is the same glass.
                     OnWallpaper {
                         MiniDock(
@@ -456,9 +467,9 @@ private fun MiniHome(
 }
 
 /**
- * The dock as the home screen draws it: the same slab of glass, with its apps in the same places
- * ([HomeGeometry.dockIconX]) and no names, standing still. Its apps arrive in turn, after the page's
- * [shownFrom] things, as [shown] counts up.
+ * The dock as the home screen draws it: the same slab of glass, with its apps and the Search key
+ * after them in the same places ([HomeGeometry.dockIconX]) and no names, standing still. Its apps
+ * arrive in turn, after the page's [shownFrom] things, as [shown] counts up, and the key after them.
  */
 @Composable
 private fun MiniDock(
@@ -474,14 +485,14 @@ private fun MiniDock(
     val style = settings.dockStyle
     BoxWithConstraints(modifier.fillMaxWidth().height(HomeGeometry.DOCK_HEIGHT_DP.dp)) {
         val wide = constraints.maxWidth
-        val iconPx = page?.dockIcon(dock.size) ?: with(density) { STANDARD_ICON_SIZE.roundToPx() }
+        val iconPx = page?.dockIcon(dock.size, wide) ?: with(density) { STANDARD_ICON_SIZE.roundToPx() }
         // Icons only has no glass.
         if (style != "none") {
             val slab = HomeGeometry.dockSlabWidth(style, dock.size, wide, iconPx, density.density)
             DockSlab(width = { slab })
         }
         val arrangement = remember(page, style, dock.size, wide) {
-            page?.let { g -> SlotArrangement(List(dock.size) { g.dockIconX(style, it, dock.size, wide) }) }
+            page?.let { g -> SlotArrangement(List(dock.size + 1) { g.dockIconX(style, it, dock.size, wide) }) }
         }
         Row(
             Modifier.fillMaxSize(),
@@ -511,6 +522,28 @@ private fun MiniDock(
                         )
                     }
                 }
+            }
+            // Search, the round key after the apps, arriving after them.
+            val keyVisible = shownFrom + dock.size < shown
+            val keyAppear by animateFloatAsState(
+                targetValue = if (keyVisible) 1f else 0f,
+                animationSpec = if (keyVisible) spring(dampingRatio = 0.62f, stiffness = 360f) else tween(160),
+                label = "dockKeyAppear",
+            )
+            Box(Modifier.size(with(density) { iconPx.toDp() }), contentAlignment = Alignment.Center) {
+                SearchKey(
+                    size = with(density) { HomeGeometry.dockKey(iconPx).toDp() },
+                    onOpen = {},
+                    enabled = false,
+                    modifier = Modifier
+                        .clearAndSetSemantics {}
+                        .graphicsLayer {
+                            alpha = keyAppear.coerceIn(0f, 1f)
+                            val s = 0.7f + 0.3f * keyAppear
+                            scaleX = s
+                            scaleY = s
+                        },
+                )
             }
         }
     }

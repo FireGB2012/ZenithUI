@@ -46,9 +46,9 @@ spring transitions, entrances a beat apart, a tick under each tap and glass dots
 
 ## Home screen
 
-From the top: Android's status bar; the page, with its widgets and icons; a small Search pill; the
-dock. Nothing else is drawn: no greeting, no page dots, no search bar across the page. (Those
-settings are still kept, for old backups and Looks.)
+From the top: Android's status bar; the page, with its widgets and icons; the page dots; the dock,
+with the Search key at its end. Nothing else is drawn: no greeting, no search bar across the page.
+(Those settings are still kept, for old backups and Looks.)
 
 - **The iPhone grid** (Settings → Home screen → Grid → **iPhone**, `GridDensity.Four`) — four across,
   with rows spaced like an iPhone's: a row is never more than 1.09 times as tall as a column is wide
@@ -74,8 +74,12 @@ settings are still kept, for old backups and Looks.)
   its name under it like an icon's (another app's widget shows its app's name). On the iPhone grid a
   widget reaches a few dp past its icons at the sides (`HomeGeometry.widgetReach`), so a 2×2 is
   exactly square. Any other size still works, from the smallest a widget allows to the whole page.
-- **Search** is a small pill of Liquid Glass, a magnifier and "Search", centred between the page and
-  the dock (`SearchPill`).
+- **Search** is a round key of clear Liquid Glass with a magnifier on it, at the end of the dock after
+  its apps, a little smaller than they are so it reads as a key and not as one more app (`SearchKey`).
+  With the dock hidden it stands at the end of the band above where the dock would be, under the
+  page's last column. The page dots stand on their own in that band, between the page and the dock,
+  and only once there is a second page (`PageDots`). See
+  `specs/2026-12-05-search-key-in-the-dock-design.md`.
 - **The dock** is a floating slab of Liquid Glass, inset from the screen's edges, with an app for each
   column (four on the iPhone grid) and no names, its corners as round as an iPhone's. **Glass** and **Floating** are both that slab
   (Floating closes up round fewer than four apps); **Icons only** is the icons on the wallpaper.
@@ -103,13 +107,12 @@ Zenith's own, on top of the iPhone's layout:
 2. **Glass made from your wallpaper.** The dock, Search and the glass widgets take on a tint of the
    wallpaper's own colour where each one sits, with a soft glow of that colour under it
    (`GlassTint`). Change the wallpaper and the glass follows.
-3. **Liquid Search.** Tap the pill and its glass stretches into a wide search field that rides up on
-   the keyboard, the page dimming and softening behind it (`SearchField`). Typing shows the apps that
+3. **Liquid Search.** Tap the Search key and its glass stretches out of the dock into a wide search
+   field that rides up on the keyboard, the page dimming and softening behind it (`SearchField`). Typing shows the apps that
    match, found the same way the drawer finds them (`AppSearch`), and the drawer's answers: a sum, a
-   conversion, Android's settings, "Search the web for …". Tap outside or press back and the field
-   shrinks back into the pill with a small wobble. While you swipe between pages the pill's word
-   gives way to page dots, the current one long, and comes back about a second after the page
-   settles.
+   conversion, Android's settings, "Search the web for …". The field's words show only inside the
+   glass, coming into view as it sweeps over them. Tap outside or press back and the field shrinks
+   back into the key with a small wobble.
 4. **A drop on the glass.** Tap an empty bit of wallpaper, or double tap, and a ring of light runs out
    from the finger across the screen: every pane of glass lights up, rim and face, as the ring passes
    over it, and the icons and colour widgets catch a faint gleam (`GlassRing`).
@@ -128,7 +131,8 @@ stretching, and a press is a small one with no wobble.
   of its first row's icons to the bottom of its last row's icons, with its name under it in the strip
   the icons' names share, so the space under a widget is the space under any icon; across, it runs
   from the left edge of the icon in its first column to the right edge of the icon in its last, and
-  on the iPhone grid a few dp past them. A full dock stands on the same columns as the page. One
+  on the iPhone grid a few dp past them. A dock of three apps and the Search key stands on the
+  same columns as the page. One
   class, `HomeGeometry`, works out every position in whole pixels. (Zenith Plus free placement still
   puts things anywhere.)
 - **Folders** — drop one app onto another to create a folder; drop onto a folder to add to it.
@@ -164,14 +168,16 @@ stretching, and a press is a small one with no wobble.
   `Calculator`), a conversion (`5 km in miles`, `30 c to f`, `2 cups in ml`: `Units`), each a pane
   that turns over as you type and copies at a tap; Android's settings by name ("blue" finds
   Bluetooth: `SettingsLinks`); and any app's shortcuts by their names. A search spans the work
-  apps too. The Search pill's field gives the same answers.
+  apps too. The Search key's field gives the same answers.
 - **Every menu is a bottom sheet** — item menus, Customise, wallpapers. Nothing needs a second
   hand. Settings and the widget gallery are pages of their own, the full height of the screen, on
   one shell (`ui/common/FullPage.kt`): a bar with a way back and a way out, pulled down to close.
-- **Dock** — the slab of glass described above. It takes one app for each column of the page, and
-  never fewer than four, and they share the slab out equally: a full dock has each app under the
-  icons above it, and a smaller one spreads across the slab (`HomeGeometry.dockIconLeft`). Pin from
-  any app's long-press menu.
+- **Dock** — the slab of glass described above, with the Search key after its apps. It takes one
+  app for each column of the page, and never fewer than four. While there is a column for each app
+  and the key they stand under the page's columns, or spread across the slab when there are fewer
+  (`HomeGeometry.dockIconLeft`); a full dock closes them up along the whole slab, the same gap
+  between any two, the key's glass included, and at its ends, its icons a little smaller than the
+  page's (`HomeGeometry.dockIconX`). Pin from any app's long-press menu.
 - **Edit an app** — long-press it on a page, in the dock or in the drawer → **Edit**: a name of
   your own, an icon from any installed icon pack (a grid of the pack's pictures, the one it draws
   this app with first, with a box to find one by name) or one of your photos (Android's own
@@ -273,7 +279,8 @@ with it, and the sheet says so before anything is sent. **The Calendar widget** 
 from the phone's own calendar, once you allow it from its "Show your events"; they are drawn on the
 widget, and nothing of them is kept or sent (`CalendarRepository`).
 
-**Search** is not a widget: it is the pill above the dock, on every home screen (the third twist).
+**Search** is not a widget: it is the round key at the end of the dock, on every home screen (the
+third twist).
 Setup no longer offers a Search widget, and the setting for the old bar across the page is kept but
 not drawn.
 
@@ -631,8 +638,8 @@ numbers it all runs on).
   in about 1 s. With Coming home set to Middle it is the fly-in it always was: everything out from
   the middle and in to its place, the middle of the page first, inside 600 ms. Coming back from an
   app with Android's window going into the icon itself, either is a fifth as deep, a settle.
-- **Pages.** Four ways to turn one — Depth, Slide, Cube, Stack — and, while one turns, page dots in
-  the Search pill, the current one long.
+- **Pages.** Four ways to turn one — Depth, Slide, Cube, Stack — and the page dots between the page
+  and the dock, the current one long, sharing its length with the next while a page turns.
 - **Carrying.** The copy under the finger lifts and casts a shadow; everything else on the page
   rocks, each item out of step; a tick as the landing spot changes; a ring where it lands. Put
   down, the thing itself comes back to its own size from the size it was carried at. Held over
@@ -725,8 +732,9 @@ the switch is off.
 
 ## Home screen details
 
-- **Dock**: the glass slab, **Floating** (the same slab, closing up round fewer than four apps), or
-  **Icons only**; and a switch that hides it, keeping its apps for when it is back.
+- **Dock**: the glass slab, **Floating** (the same slab, closing up round its apps and the Search key
+  when they are fewer than four), or **Icons only**; and a switch that hides it, keeping its apps for
+  when it is back (the Search key then stands in the band above where it was).
 - **Folders**: Grid (nine tiny icons, three by three, as iOS's), Stack (the first three fanned) or
   Cover (the first app large), and a colour of its own from a folder's menu.
 - **Lock layout**: a hold only opens an item's menu, the dock's icons stay put, and every menu
@@ -903,7 +911,7 @@ wallpaper, draws each pane, and does these things to the wallpaper round it:
   state for the whole screen, where it started and when, read by every pane as it draws: a band of
   light in the lens, a brighter rim in the fallbacks.
 
-A pane standing on the wallpaper — everything on the home page, the dock, the Search pill, the card
+A pane standing on the wallpaper — everything on the home page, the dock, the Search key, the card
 an app opens from — is the same clear glass in light and in dark, with white words and the soft
 shadow the names have (`LocalOnWallpaper`). A pane on a page or a sheet keeps a body that follows
 light and dark, as iOS's sheets do: the glass cannot show a page under itself, so its body stands in

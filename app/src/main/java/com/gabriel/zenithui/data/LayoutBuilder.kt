@@ -107,9 +107,11 @@ object LayoutBuilder {
     fun setupDockSize(columns: Int): Int = minOf(4, columns)
 
     /**
-     * How many apps the dock takes: one for each column of the page, so each can stand under a
-     * column, and never fewer than four. On a three-column grid a fourth is still allowed, spread
-     * evenly with the others: three is too few to live with for the sake of a straight line.
+     * How many apps the dock takes: one for each column of the page, and never fewer than four. The
+     * Search key comes after them, so a dock with a column for each app and the key stands under the
+     * columns, and a full one closes them up evenly along its slab ([HomeGeometry.dockIconX]). On a
+     * three-column grid a fourth is still allowed: three is too few to live with for the sake of a
+     * straight line.
      */
     fun dockLimit(columns: Int): Int = maxOf(columns, 4)
 

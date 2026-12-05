@@ -86,7 +86,7 @@ enum class GlassMaterial { Regular, Clear }
  * light from a tap on the wallpaper passes ([LocalGlassRing]). Labels and icons drawn on top stay sharp.
  *
  * Glass standing on the wallpaper ([LocalOnWallpaper]: everything on a home page, the dock, the
- * Search pill) is the same in Light and in Dark, since the picture it stands on does not change with
+ * Search key) is the same in Light and in Dark, since the picture it stands on does not change with
  * the mode: a thin veil, and the shadow, rim and body Dark gives it, in both. Glass on a page or a
  * sheet keeps a body that follows the mode, as iOS's sheets do: that body is the page, which the
  * glass cannot show under it.
@@ -641,7 +641,7 @@ val LocalGlassTuning = staticCompositionLocalOf { GlassTuning() }
 
 /**
  * True for glass standing on the wallpaper: everything on a home page and on the small home screens
- * that show one, the dock's slab, the Search pill. That glass is one recipe in Light and in Dark,
+ * that show one, the dock's slab, the Search key. That glass is one recipe in Light and in Dark,
  * since the picture under it does not change with the mode; glass on a page or a sheet keeps a body
  * that follows the mode.
  */

@@ -117,7 +117,7 @@ class HomeGeometryTest {
     }
 
     @Test
-    fun `the iPhone grid sits at the top of the page with the room it does not need above Search`() {
+    fun `the iPhone grid sits at the top of the page with the room it does not need above the page dots`() {
         assertEquals(0, iphone.originY)
         assertEquals(iphone.rowHeight * 6, iphone.gridHeight)
         // 123 px, 47 dp, all of it under the last row, as an iPhone leaves it above its Search.
@@ -226,22 +226,107 @@ class HomeGeometryTest {
         assertTrue(abs(g.dockIconLeft(0, 1) + g.icon / 2f - g.gridWidth / 2f) <= 1f)
     }
 
-    @Test
-    fun `a dock with more apps than columns is spread evenly inside the grid`() = everyPage { g ->
-        // Five was the limit before the dock followed the columns, and six leaves a margin.
-        for (count in (g.columns + 1)..6) {
-            val size = g.dockIcon(count)
-            val lefts = (0 until count).map { g.dockIconLeft(it, count) }
-            assertTrue("$count apps on ${g.columns} columns start at ${lefts.first()}", lefts.first() >= 0)
-            assertTrue("$count apps on ${g.columns} columns end past the grid", lefts.last() + size <= g.gridWidth)
-            assertTrue("$count apps on ${g.columns} columns touch", lefts.zipWithNext().all { (a, b) -> b - a > size })
-            assertTrue(size in 1..g.icon)
+    /** The screen a page [g] is laid out on: the home screen and its previews stand it 12 dp in from each side. */
+    private fun screenOf(g: HomeGeometry): Int = g.width + 2 * (12f * g.density).roundToInt()
+
+    /**
+     * What can be seen of each place in a dock in [style] with [apps] apps on a screen [screen] wide,
+     * from its left edge to its right: each app's icon, and after them the Search key's glass, which
+     * stands in the middle of its place.
+     */
+    private fun HomeGeometry.dockGlass(style: String, apps: Int, screen: Int): List<Pair<Int, Int>> {
+        val size = dockIcon(apps, screen)
+        val key = HomeGeometry.dockKey(size)
+        return (0..apps).map { index ->
+            val left = dockIconX(style, index, apps, screen)
+            if (index < apps) left to left + size else (left + (size - key) / 2).let { it to it + key }
         }
     }
 
     @Test
-    fun `dock icons are the page's size whenever there is a column for each`() = everyPage { g ->
-        for (count in 0..g.columns) assertEquals(g.icon, g.dockIcon(count))
+    fun `dock icons are the page's size whenever there is a column for each app and the Search key`() = everyPage { g ->
+        for (apps in 0 until g.columns) assertEquals(g.icon, g.dockIcon(apps, screenOf(g)))
+    }
+
+    @Test
+    fun `a dock with more places than columns shares its slab out evenly, the Search key last`() = everyPage { g ->
+        val screen = screenOf(g)
+        val slab = HomeGeometry.dockSlabWidth("glass", 0, screen, 0, g.density)
+        val slabLeft = (screen - slab) / 2
+        // From a full dock, an app for each column and the key after them, to the most it takes.
+        for (apps in g.columns..LayoutBuilder.dockLimit(g.columns)) {
+            val size = g.dockIcon(apps, screen)
+            val glass = g.dockGlass("glass", apps, screen)
+            // Never bigger than the page's icons...
+            assertTrue("$apps apps on ${g.columns} columns: $size against ${g.icon}", size in 1..g.icon)
+            // ...with the same gap between any two, the icons and the key's smaller glass alike, as
+            // at either end of the slab, give or take a pixel...
+            val gaps = glass.zipWithNext { a, b -> b.first - a.second } +
+                (glass.first().first - slabLeft) + (slabLeft + slab - glass.last().second)
+            assertTrue("$apps apps on ${g.columns} columns: gaps $gaps", gaps.max() - gaps.min() <= 1)
+            // ...and that gap a fifth of an icon or more, so they never crowd.
+            assertTrue("$apps apps on ${g.columns} columns: gaps $gaps", gaps.min() >= (HomeGeometry.DOCK_GAP_SHARE * size).toInt() - 1)
+            // Icons only, and a full floating dock, stand them in the same places.
+            val lefts = (0..apps).map { g.dockIconX("glass", it, apps, screen) }
+            for (style in listOf("none", "floating")) assertEquals(lefts, (0..apps).map { g.dockIconX(style, it, apps, screen) })
+        }
+    }
+
+    @Test
+    fun `four apps and the Search key keep nearly the page's icon size on a phone like Gabriel's`() {
+        // The Galaxy A55's iPhone grid: its 1080 px at 2.8125 px a dp, 34 px in from each side.
+        val a55 = HomeGeometry(
+            width = 1012, height = 1700, columns = 4, rows = 6, density = 2.8125f, showLabels = true,
+            rowRatio = HomeGeometry.IPHONE_ROW_RATIO,
+        )
+        val size = a55.dockIcon(4, 1080)
+        // A little smaller than the page's icons, and no more than that...
+        assertTrue("$size against ${a55.icon}", size < a55.icon && size >= 0.92f * a55.icon)
+        // ...over 10 dp apart, the key's glass too...
+        val glass = a55.dockGlass("glass", 4, 1080)
+        glass.zipWithNext().forEach { (a, b) -> assertTrue("$glass", b.first - a.second >= 10f * a55.density) }
+        // ...and the apps a little closer together than the columns.
+        glass.take(4).zipWithNext().forEach { (a, b) -> assertTrue("$glass", b.first - a.first < a55.cellWidth) }
+    }
+
+    @Test
+    fun `the Search key is a round key smaller than an app, in the dock's last place`() = everyPage { g ->
+        val screen = screenOf(g)
+        for (style in listOf("glass", "floating", "none")) for (apps in 0..LayoutBuilder.dockLimit(g.columns)) {
+            val size = g.dockIcon(apps, screen)
+            // A key, not one more app: smaller than the icons beside it, and not by much.
+            val key = HomeGeometry.dockKey(size)
+            assertTrue(key < size && key > size / 2)
+            // After every app, with a gap before it...
+            val glass = g.dockGlass(style, apps, screen)
+            val keyGlass = glass.last()
+            for (index in 0 until apps) assertTrue("$style, $apps apps: $glass", glass[index].second < keyGlass.first)
+            // ...and on the slab, as is the square it is laid out in.
+            val slab = HomeGeometry.dockSlabWidth(style, apps, screen, size, g.density)
+            val slabLeft = (screen - slab) / 2
+            val place = g.dockIconX(style, apps, apps, screen)
+            assertTrue("$style, $apps apps: $glass", keyGlass.first >= slabLeft && keyGlass.second <= slabLeft + slab)
+            assertTrue("$style, $apps apps: $place", place >= slabLeft && place + size <= slabLeft + slab)
+        }
+    }
+
+    @Test
+    fun `an empty dock keeps the Search key at its end, under the page's last column`() = everyPage { g ->
+        val screen = screenOf(g)
+        val pageLeft = (screen - g.width) / 2 + g.originX
+        for (style in listOf("glass", "floating", "none")) {
+            assertEquals(pageLeft + (g.columns - 1) * g.cellWidth + g.iconFrame.left, g.dockIconX(style, 0, 0, screen))
+            // The whole slab, for the words asking for an app.
+            assertEquals(screen - 2 * (10f * g.density).roundToInt(), HomeGeometry.dockSlabWidth(style, 0, screen, g.icon, g.density))
+        }
+    }
+
+    @Test
+    fun `with no dock the Search key stands in the band, under the page's last column`() = everyPage { g ->
+        val screen = screenOf(g)
+        val key = (HomeGeometry.SEARCH_BAND_KEY_DP * g.density).roundToInt()
+        val pageLeft = (screen - g.width) / 2 + g.originX
+        assertEquals(pageLeft + (g.columns - 0.5f) * g.cellWidth, g.bandKeyX(screen, key) + key / 2f, 1f)
     }
 
     @Test
@@ -265,7 +350,7 @@ class HomeGeometryTest {
     }
 
     @Test
-    fun `the floating dock has room for the biggest icon, and the Search band for its pill`() {
+    fun `the floating dock has room for the biggest icon, and the band for the Search key`() {
         // Neither follows the page, so they are sized for the biggest icon a page can have. A dock
         // that shrank with icons shrinking to fit cramped rows would hand the page more room, the
         // icons would grow again, and the two would chase each other on every frame.
@@ -275,7 +360,8 @@ class HomeGeometryTest {
         assertEquals(biggest, HomeGeometry.iconSizeDp(Float.MAX_VALUE, Float.MAX_VALUE, showLabels = false), 0f)
         assertTrue(HomeGeometry.DOCK_HEIGHT_DP >= biggest + 2 * 12f)
         assertTrue(HomeGeometry.DOCK_CORNER_DP <= HomeGeometry.DOCK_HEIGHT_DP / 2)
-        assertTrue(HomeGeometry.SEARCH_PILL_HEIGHT_DP < HomeGeometry.SEARCH_BAND_DP)
+        // With no dock the key stands in the band, with room round it.
+        assertTrue(HomeGeometry.SEARCH_BAND_KEY_DP <= HomeGeometry.SEARCH_BAND_DP - 2 * 4f)
     }
 
     /** Three phones: the Pixel 10a, a small one and a large one, each screen's width and density. */
@@ -294,66 +380,67 @@ class HomeGeometryTest {
     }
 
     @Test
-    fun `a floating dock hugs fewer than four icons`() {
+    fun `a floating dock hugs its apps and the Search key while they are fewer than four`() {
         for ((screen, density) in screens) {
             val icon = (65.8f * density).roundToInt()
             val glass = HomeGeometry.dockSlabWidth("glass", 4, screen, icon, density)
-            fun floating(icons: Int) = HomeGeometry.dockSlabWidth("floating", icons, screen, icon, density)
-            // With fewer than four it closes up round them, and grows with each one more...
-            assertTrue(floating(2) < floating(4))
-            assertTrue(floating(1) < floating(2) && floating(2) < floating(3) && floating(3) < floating(4))
-            // ...and it is never wider than the glass dock. A full one is the glass dock, and so is an
-            // empty one, which needs the room for the words asking for an app.
-            for (icons in 0..6) assertTrue(floating(icons) <= glass)
-            assertEquals(glass, floating(4))
+            fun floating(apps: Int) = HomeGeometry.dockSlabWidth("floating", apps, screen, icon, density)
+            // One app or two and the key: it closes up round them, and grows with each one more...
+            assertTrue(floating(1) < floating(2) && floating(2) < glass)
+            // ...it is never wider than the glass dock, and three apps and the key are a full one...
+            for (apps in 0..6) assertTrue(floating(apps) <= glass)
+            for (apps in 3..6) assertEquals(glass, floating(apps))
+            // ...as is an empty one, which needs the room for the words asking for an app.
             assertEquals(glass, floating(0))
             // Icons only draws no pane: this is the row its icons stand in, the glass dock's.
-            for (icons in 0..6) assertEquals(glass, HomeGeometry.dockSlabWidth("none", icons, screen, icon, density))
+            for (apps in 0..6) assertEquals(glass, HomeGeometry.dockSlabWidth("none", apps, screen, icon, density))
         }
     }
 
     @Test
-    fun `a dock across the screen stands its apps under the page's columns`() = everyPage { g ->
-        // The home screen and its previews centre the page on the screen, 12 dp in from each side.
-        val screen = g.width + 2 * (12f * g.density).roundToInt()
+    fun `with a place for each column, the apps and the Search key stand under the page's columns`() = everyPage { g ->
+        val screen = screenOf(g)
         val pageLeft = (screen - g.width) / 2 + g.originX
-        // Floating closes up round fewer than four, so it only spans the screen with four or more.
-        val styles = if (g.columns >= HomeGeometry.DOCK_APPS) listOf("glass", "none", "floating") else listOf("glass", "none")
-        for (style in styles) {
-            // One for each column: on screen, each is under the icons above it...
-            for (index in 0 until g.columns) {
-                assertEquals(pageLeft + index * g.cellWidth + g.iconFrame.left, g.dockIconX(style, index, g.columns, screen))
-            }
+        // An app for every column but the last, and the key under that one. Floating closes up round
+        // fewer than four, so it only spans the screen with three apps or more.
+        val apps = g.columns - 1
+        val styles = if (apps + 1 >= HomeGeometry.DOCK_APPS) listOf("glass", "none", "floating") else listOf("glass", "none")
+        for (style in styles) for (index in 0..apps) {
+            assertEquals(pageLeft + index * g.cellWidth + g.iconFrame.left, g.dockIconX(style, index, apps, screen))
         }
-        // ...and with fewer, the glass dock and Icons only share the page's width out between them as before.
-        for (count in 1 until g.columns) for (index in 0 until count) {
-            assertEquals(pageLeft + g.dockIconLeft(index, count), g.dockIconX("glass", index, count, screen))
-            assertEquals(pageLeft + g.dockIconLeft(index, count), g.dockIconX("none", index, count, screen))
+        // With fewer, the glass dock and Icons only share the page's width out between them as before,
+        // the key in the last share.
+        for (fewer in 1 until apps) for (index in 0..fewer) {
+            assertEquals(pageLeft + g.dockIconLeft(index, fewer + 1), g.dockIconX("glass", index, fewer, screen))
+            assertEquals(pageLeft + g.dockIconLeft(index, fewer + 1), g.dockIconX("none", index, fewer, screen))
         }
     }
 
     @Test
-    fun `a floating dock closes up round fewer than four apps, with an even margin all round`() {
+    fun `a floating dock closes up round its apps and the Search key, with an even margin all round`() {
         // The Pixel 10a's iPhone grid as the home screen lays it out, 32 px in from each side.
         val g = HomeGeometry(width = 1080 - 2 * 32, height = 1820, columns = 4, rows = 6, density = 2.625f, showLabels = true)
         val margin = ((HomeGeometry.DOCK_HEIGHT_DP * g.density).roundToInt() - g.icon) / 2
         val gaps = HashSet<Int>()
-        for (count in 1..3) {
-            val slab = HomeGeometry.dockSlabWidth("floating", count, 1080, g.dockIcon(count), g.density)
+        for (apps in 1..2) {
+            val size = g.dockIcon(apps, 1080)
+            val slab = HomeGeometry.dockSlabWidth("floating", apps, 1080, size, g.density)
             val slabLeft = (1080 - slab) / 2
-            val lefts = (0 until count).map { g.dockIconX("floating", it, count, 1080) }
-            // Its ends are as far from its apps as its top and bottom are, give or take a pixel...
-            assertEquals(margin.toFloat(), (lefts.first() - slabLeft).toFloat(), 1f)
-            assertEquals(margin.toFloat(), (slabLeft + slab - lefts.last() - g.icon).toFloat(), 1f)
-            // ...and its apps stand side by side, never touching, as far apart however many there are.
-            lefts.zipWithNext().forEach { (a, b) ->
-                assertTrue(b - a > g.icon)
-                gaps += b - a
+            val glass = g.dockGlass("floating", apps, 1080)
+            // Its ends are as far from its first app and from the key's glass as its top and bottom
+            // are from its icons, give or take a pixel...
+            assertEquals(margin.toFloat(), (glass.first().first - slabLeft).toFloat(), 1f)
+            assertEquals(margin.toFloat(), (slabLeft + slab - glass.last().second).toFloat(), 1f)
+            // ...and its apps and the key stand side by side, never touching, the same gap between
+            // any two however many there are.
+            glass.zipWithNext().forEach { (a, b) ->
+                assertTrue(b.first > a.second)
+                gaps += b.first - a.second
             }
         }
         assertEquals(1, gaps.size)
-        // A full floating dock is the glass dock, its apps under the columns.
-        for (index in 0 until 4) assertEquals(g.dockIconX("glass", index, 4, 1080), g.dockIconX("floating", index, 4, 1080))
+        // Three apps and the key are a full floating dock, the glass dock, under the columns.
+        for (index in 0..3) assertEquals(g.dockIconX("glass", index, 3, 1080), g.dockIconX("floating", index, 3, 1080))
     }
 
     @Test

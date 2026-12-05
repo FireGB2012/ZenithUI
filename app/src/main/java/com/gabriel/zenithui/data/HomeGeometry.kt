@@ -19,7 +19,7 @@ data class PxRect(val left: Int, val top: Int, val right: Int, val bottom: Int) 
  *
  * The iPhone grid ([rowRatio]) is the exception: its rows are never taller than an iPhone's, so on
  * a tall phone it stands at the top of the page, as an iPhone's does, and the room it does not need
- * is left under its last row, above Search.
+ * is left under its last row, above the page dots.
  */
 class HomeGeometry(
     /** The page area in pixels: the screen less the page's own margins. */
@@ -149,43 +149,84 @@ class HomeGeometry(
     }
 
     /**
-     * How big a dock icon is with [count] apps: the page's icon size, or smaller when there are
-     * more apps than columns, so that however many there are they stand side by side inside the
-     * grid without touching.
+     * How big a dock icon is with [apps] apps and the Search key after them, on a screen
+     * [screenWidthPx] wide: the page's icon size while there is a column for each of them, and
+     * otherwise as big as it can be with the slab shared out evenly between them and the key's
+     * smaller glass ([dockPacks]), a gap of [DOCK_GAP_SHARE] of an icon between any two and at either
+     * end. Never bigger than the page's.
      */
-    fun dockIcon(count: Int): Int =
-        if (count > columns && count > 0) minOf(icon, (gridWidth / count * DOCK_FILL).toInt()) else icon
+    fun dockIcon(apps: Int, screenWidthPx: Int): Int {
+        if (!dockPacks(apps)) return icon
+        val places = dockPlaces(apps)
+        val slab = fullSlab(screenWidthPx, density)
+        val shares = apps.coerceAtLeast(0) + SEARCH_KEY_SHARE + (places + 1) * DOCK_GAP_SHARE
+        return minOf(icon, (slab / shares).toInt()).coerceAtLeast(1)
+    }
 
     /**
-     * The left edge of dock icon [index] of [count], from the grid's left edge. However many apps a
-     * dock across the screen holds, as on an iPhone, they share out the grid's width equally, each
-     * in the middle of its share, and its slab of glass stands a little wider round them. With one
-     * app for each column a share is a column, so every icon is under the icons above it; with
-     * fewer they spread across the dock, and with more they close up.
+     * Whether a dock of [apps] apps and the Search key packs them along its slab rather than standing
+     * them under the page: when there are more of them than columns, as with an app for each column.
+     */
+    fun dockPacks(apps: Int): Boolean = dockPlaces(apps) > columns
+
+    /**
+     * The left edge of place [index] of [count] in a dock that stands under the page, from the
+     * grid's left edge, for no more places than columns: they share out the grid's width equally,
+     * each in the middle of its share, and the dock's slab stands a little wider round them. With
+     * one place for each column a share is a column, so each is under the icons above it; with
+     * fewer they spread across the dock.
      */
     fun dockIconLeft(index: Int, count: Int): Int {
         // One for each column: on the page's own lines exactly, with no rounding of its own.
         if (count == columns) return sideInset + index * cellWidth
         val share = gridWidth.toFloat() / count.coerceAtLeast(1)
-        return ((index + 0.5f) * share - dockIcon(count) / 2f).roundToInt()
+        return ((index + 0.5f) * share - icon / 2f).roundToInt()
     }
 
     /**
-     * The left edge of dock icon [index] of [count] from the left edge of the screen, for a dock in
-     * [style] on a screen [screenWidthPx] wide with this page centred above it, as the home screen
-     * and its previews lay the page out. A dock across the screen has its apps where [dockIconLeft]
-     * puts them under the page, so with one for each column each is under the icons above it. A
-     * floating dock that closes up round fewer than four ([dockHugs]) has them side by side in the
-     * middle of its slab, as far apart as a full slab's four and with the margin above and below
-     * them at its ends too.
+     * The left edge of place [index] in a dock in [style] with [apps] apps, from the left edge of a
+     * screen [screenWidthPx] wide with this page centred above it, as the home screen and its
+     * previews lay the page out. Places 0 to [apps] - 1 are the apps, in order, and place [apps] is
+     * the Search key, after them: each place is [dockIcon] square, and the key ([dockKey]) stands in
+     * the middle of its own.
+     *
+     * With no more places than columns they stand where [dockIconLeft] puts them under the page, so
+     * with one for each column each is under the icons above it. With more, as with an app for each
+     * column and the key, they close up along the whole slab, evenly ([dockPacks]). A floating dock
+     * that closes up round fewer than four places ([dockHugs]) has them side by side in the middle of
+     * its slab, as far apart as a full slab's four and with the margin above and below them at its
+     * ends too. Where they close up, the gaps are measured from the key's glass, not its place, so
+     * the gap before the key and after it is the gap between two apps. An empty dock keeps the key
+     * under the page's last column, at its end, and the words asking for an app before it.
      */
-    fun dockIconX(style: String, index: Int, count: Int, screenWidthPx: Int): Int {
-        if (!dockHugs(style, count)) return (screenWidthPx - width) / 2 + originX + dockIconLeft(index, count)
-        val icon = dockIcon(count)
-        val slab = dockSlabWidth(style, count, screenWidthPx, icon, density)
-        val margin = dockMargin(icon, density)
-        return (screenWidthPx - slab) / 2 + margin + index * dockPitch(screenWidthPx, icon, density)
+    fun dockIconX(style: String, index: Int, apps: Int, screenWidthPx: Int): Int {
+        val pageLeft = (screenWidthPx - width) / 2 + originX
+        val size = dockIcon(apps, screenWidthPx)
+        val key = dockKey(size)
+        // The key's place starts this far before its glass, which stands in the middle of it.
+        val keyInset = if (index >= apps) (size - key) / 2 else 0
+        return when {
+            dockHugs(style, apps) -> {
+                val slab = dockSlabWidth(style, apps, screenWidthPx, size, density)
+                (screenWidthPx - slab) / 2 + dockMargin(size, density) + index * dockPitch(screenWidthPx, size, density) - keyInset
+            }
+            apps <= 0 -> pageLeft + (columns - 1) * cellWidth + sideInset
+            dockPacks(apps) -> {
+                val slab = fullSlab(screenWidthPx, density)
+                val gap = (slab - apps * size - key) / (dockPlaces(apps) + 1f)
+                (screenWidthPx - slab) / 2 + (gap * (index + 1) + size * index).roundToInt() - keyInset
+            }
+            else -> pageLeft + dockIconLeft(index, dockPlaces(apps))
+        }
     }
+
+    /**
+     * With no dock, the Search key stands in the band over where the dock would be, [keyPx] across,
+     * in the middle of the page's last column: its left edge from the left edge of a screen
+     * [screenWidthPx] wide, as [dockIconX] measures.
+     */
+    fun bandKeyX(screenWidthPx: Int, keyPx: Int): Int =
+        (screenWidthPx - width) / 2 + originX + (columns - 1) * cellWidth + (cellWidth - keyPx) / 2
 
     companion object {
         /** The height of the strip an 11sp label sits in, in dp. */
@@ -207,15 +248,37 @@ class HomeGeometry(
             if (gridDensity == GridDensity.Four.id && columns == GridDensity.BASE_COLUMNS) IPHONE_ROW_RATIO else 0f
 
         /**
-         * The band the Search pill sits in, between the page and the dock, in dp. Like the dock it
-         * is a fixed height rather than one taken from the page: the page's rows are worked out
+         * The band between the page and the dock that the page dots stand in, in dp. Like the dock
+         * it is a fixed height rather than one taken from the page: the page's rows are worked out
          * from what the band and the dock leave, so a band sized from the page would change the
          * rows, which would change the band, and the two would never settle.
          */
         const val SEARCH_BAND_DP = 44f
 
-        /** How tall the Search pill is, in the middle of its band, in dp. */
-        const val SEARCH_PILL_HEIGHT_DP = 32f
+        /** How big the Search key is, in dp, standing in the band when there is no dock. */
+        const val SEARCH_BAND_KEY_DP = 36f
+
+        /**
+         * How big the Search key in the dock is against the icons beside it: a round key a little
+         * smaller than they are, so it reads as a key and not as one more app.
+         */
+        const val SEARCH_KEY_SHARE = 0.8f
+
+        /** The Search key's size in a dock whose icons are [iconPx] square. */
+        fun dockKey(iconPx: Int): Int = (iconPx * SEARCH_KEY_SHARE).roundToInt()
+
+        /**
+         * The places in a dock of [apps] apps: one for each, and the Search key's after them. A dock
+         * always has the key, even with no apps in it.
+         */
+        fun dockPlaces(apps: Int): Int = apps.coerceAtLeast(0) + 1
+
+        /**
+         * The gap between two places in a dock that packs them along its slab, and at its ends,
+         * against an icon: a fifth of one. Before and after the Search key it is measured from the
+         * key's glass, so it is the same gap there.
+         */
+        const val DOCK_GAP_SHARE = 0.2f
 
         /**
          * How tall the floating glass dock is, in dp: the biggest icon a page can have, 78 dp, with
@@ -234,28 +297,29 @@ class HomeGeometry(
         /** The corners of every widget, whatever its size, in dp. */
         const val WIDGET_CORNER_DP = 22f
 
-        /** A full dock: four apps, one under each column of the iPhone grid. */
+        /** A full slab: four places, one under each column of the iPhone grid. */
         const val DOCK_APPS = 4
 
         /**
-         * Whether a dock in [style] closes up round its [icons] rather than spanning the screen: a
-         * floating one with fewer than a full dock's four. An empty one keeps its whole width, which
-         * the words asking for an app need.
+         * Whether a dock in [style] closes up round its [apps] and the Search key rather than
+         * spanning the screen: a floating one with fewer places than a full slab's four. An empty one
+         * keeps its whole width, which the words asking for an app need.
          */
-        fun dockHugs(style: String, icons: Int): Boolean = style == "floating" && icons in 1 until DOCK_APPS
+        fun dockHugs(style: String, apps: Int): Boolean = style == "floating" && apps >= 1 && dockPlaces(apps) < DOCK_APPS
 
         /**
-         * How wide the dock's slab of glass is, in pixels, on a screen [screenWidthPx] wide. Glass
-         * spans the screen less [DOCK_SIDE_INSET_DP] each side however many apps it holds, as on an
-         * iPhone. Floating is the same slab until it has fewer than four apps, when it closes up round
-         * them ([dockHugs]): [iconPx] each, as far apart as a full slab's four, with the margin above
-         * and below them at its ends too. Icons only ("none") draws no glass, and this is then the
-         * row its icons stand in, the same as Glass. Nothing is ever wider than Glass.
+         * How wide the dock's slab of glass is, in pixels, on a screen [screenWidthPx] wide, with
+         * [apps] apps and the Search key. Glass spans the screen less [DOCK_SIDE_INSET_DP] each side
+         * however many apps it holds, as on an iPhone. Floating is the same slab until its apps and
+         * the key are fewer than four, when it closes up round them ([dockHugs]): its apps [iconPx]
+         * each and the key's smaller glass ([dockKey]), as far apart as a full slab's four, with the
+         * margin above and below them at its ends too. Icons only ("none") draws no glass, and this
+         * is then the row its icons stand in, the same as Glass. Nothing is ever wider than Glass.
          */
-        fun dockSlabWidth(style: String, icons: Int, screenWidthPx: Int, iconPx: Int, density: Float): Int {
+        fun dockSlabWidth(style: String, apps: Int, screenWidthPx: Int, iconPx: Int, density: Float): Int {
             val full = fullSlab(screenWidthPx, density)
-            if (!dockHugs(style, icons)) return full
-            val hug = 2 * dockMargin(iconPx, density) + iconPx + (icons - 1) * dockPitch(screenWidthPx, iconPx, density)
+            if (!dockHugs(style, apps)) return full
+            val hug = 2 * dockMargin(iconPx, density) + apps * dockPitch(screenWidthPx, iconPx, density) + dockKey(iconPx)
             return hug.coerceAtMost(full)
         }
 
@@ -274,9 +338,6 @@ class HomeGeometry(
          */
         private fun dockPitch(screenWidthPx: Int, iconPx: Int, density: Float): Int =
             ((fullSlab(screenWidthPx, density) - 2 * dockMargin(iconPx, density) - iconPx) / (DOCK_APPS - 1)).coerceAtLeast(0)
-
-        /** How much of its share of an over-full dock an icon may take, leaving the rest as gaps. */
-        private const val DOCK_FILL = 0.9f
 
         /**
          * How big an icon is, worked out from the cell it sits in rather than chosen: nearly three

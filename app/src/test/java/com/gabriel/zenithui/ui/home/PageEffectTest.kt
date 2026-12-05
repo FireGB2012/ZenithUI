@@ -142,6 +142,18 @@ class PageEffectTest {
     }
 
     @Test
+    fun `one page shows no dots, and a second brings the row in with its dot`() {
+        // A single page has nothing to tell apart: the band is left empty.
+        assertEquals(0f, PageEffects.dotsShown(1f), 0f)
+        assertEquals(0f, PageEffects.dotsShown(0f), 0f)
+        // A second page on its way brings the whole row in as its dot grows...
+        assertEquals(0.4f, PageEffects.dotsShown(1.4f), 0.0001f)
+        // ...and from two pages on the row is wholly there.
+        assertEquals(1f, PageEffects.dotsShown(2f), 0f)
+        assertEquals(1f, PageEffects.dotsShown(5.5f), 0f)
+    }
+
+    @Test
     fun `carousel turns each page to face the middle and draws it in`() {
         val left = at("carousel", 0.5f)
         val right = at("carousel", -0.5f)

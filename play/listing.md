@@ -37,7 +37,7 @@ risks Play's metadata and trademark rules, so it never says what the look is mod
 Zenith UI is a home screen made of liquid glass, with all of Android's freedom.
 
 A CALM, FAMILIAR HOME SCREEN
-Four icons across, rounded squares with their names under them. Square widgets, each with its name. A small glass Search pill, and a floating glass dock. Nothing else in the way.
+Four icons across, rounded squares with their names under them. Square widgets, each with its name. A floating glass dock with a round glass Search key at its end. Nothing else in the way.
 
 LIQUID GLASS
 Once Zenith is your default home app, every pane is clear glass that bends and blurs your own wallpaper, tinted with its colour where it sits, the same in light and dark. Tilt the phone and the light moves round the glass as icons float above the wallpaper. Tap the wallpaper and a ring of light runs through it all.
@@ -247,7 +247,7 @@ For the update with the new home screen (check it is under 500 characters):
 
 ```
 A whole new look.
-- Four across, square widgets with names, a Search pill, a glass dock
+- Four across, square widgets with names, a glass dock with a Search key
 - Widgets in Colour or in clear Glass
 - Glass tinted by your wallpaper, and light that moves as you tilt
 - Search stretches into a field above the keyboard

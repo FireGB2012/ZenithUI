@@ -149,7 +149,6 @@ import com.gabriel.zenithui.data.Torch
 import com.gabriel.zenithui.ui.common.GlassButton
 import com.gabriel.zenithui.ui.common.staggerDelay
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.collectLatest
 import com.gabriel.zenithui.data.DropPlanner
 import com.gabriel.zenithui.data.FolderCell
 import com.gabriel.zenithui.data.FolderPour
@@ -460,35 +459,35 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
     var dragging by remember { mutableStateOf(false) }
     var drawerEverOpened by remember { mutableStateOf(false) }
     var focusSearch by remember { mutableStateOf(false) }
-    // Search out of the pill: whether it is open, and whether its glass is out of the pill at all
-    // (opening, open, or shrinking back into it), for which time the pill itself is not drawn, the
+    // Search out of the key: whether it is open, and whether its glass is out of the key at all
+    // (opening, open, or shrinking back into it), for which time the key itself is not drawn, the
     // field's glass standing in its place.
     var searchOpen by remember { mutableStateOf(false) }
     var searchShown by remember { mutableStateOf(false) }
-    // The pill as it is laid out, and where on screen it was as the field last set off from it or
-    // turned back towards it: what the field's glass stretches out of and shrinks back into. Taken
-    // as it goes each way, not kept up as the pill moves, so the pill arriving or the page springing
-    // back from a pull composes nothing.
-    val pillPlaced = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    // The Search key as it is laid out, at the end of the dock or, with no dock, in the band, and
+    // where on screen it was as the field last set off from it or turned back towards it: what the
+    // field's glass stretches out of and shrinks back into. Taken as it goes each way, not kept up as
+    // the key moves, so the dock arriving or the page springing back from a pull composes nothing.
+    val keyPlaced = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     var searchFrom by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
 
-    /** Where the Search pill is on screen now, or null while it is not there, as while Undo has its place. */
-    fun pillNow(): androidx.compose.ui.geometry.Rect? = pillPlaced[0]?.takeIf { it.isAttached }?.boundsInWindow()
+    /** Where the Search key is on screen now, or null while it is not there. */
+    fun keyNow(): androidx.compose.ui.geometry.Rect? = keyPlaced[0]?.takeIf { it.isAttached }?.boundsInWindow()
 
     /**
-     * Stretches the pill into the search field, with the keyboard up. With no pill on the screen to
+     * Stretches the key into the search field, with the keyboard up. With no key on the screen to
      * come out of, the field fades in where it sits.
      */
     fun openSearch() {
-        searchFrom = pillNow() ?: androidx.compose.ui.geometry.Rect.Zero
+        searchFrom = keyNow() ?: androidx.compose.ui.geometry.Rect.Zero
         searchShown = true
         searchOpen = true
     }
 
-    /** Shrinks the field back into the pill, wherever the pill is by now. */
+    /** Shrinks the field back into the key, wherever the key is by now. */
     fun closeSearch() {
         if (!searchOpen) return
-        pillNow()?.let { searchFrom = it }
+        keyNow()?.let { searchFrom = it }
         searchOpen = false
     }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -1588,7 +1587,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         val width = hostView.width.toFloat()
         val height = hostView.height.toFloat()
         val from = LaunchOrigin.boundsFor(key) ?: CloseRules.middle(width, height, 60f * pxPerDp)
-        // Search folds back into its pill, as it does behind any app.
+        // Search folds back into its key, as it does behind any app.
         closeSearch()
         if (preparingLaunch) return
         preparingLaunch = true
@@ -1889,7 +1888,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                         holdSunk = false
                         scope.launch { homeSink.snapTo(0f) }
                     }
-                    // Search folds back into its pill while nobody can see it, so coming home finds
+                    // Search folds back into its key while nobody can see it, so coming home finds
                     // the home screen and not a field without its keyboard.
                     closeSearch()
                     // Wind the arrival back now, unseen. Stopped with the screen off, the next
@@ -2010,29 +2009,6 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         }
     }
 
-    // While the pages turn, and for a second after they come to rest, the Search pill's words give
-    // way to the page dots (pillDots). Moved on here and read by the pill only while it draws, so
-    // paging composes nothing for it.
-    val pillDotsShown = remember { Animatable(0f) }
-    LaunchedEffect(pagerState) {
-        // Until the pages have moved there is no rest to count the second from.
-        var moved = false
-        snapshotFlow { pagerState.isScrollInProgress }.collectLatest { moving ->
-            if (moving) moved = true
-            val restedAt = android.os.SystemClock.uptimeMillis()
-            fun sinceRest() = if (moving || !moved) -1L else android.os.SystemClock.uptimeMillis() - restedAt
-            val spec: androidx.compose.animation.core.AnimationSpec<Float> =
-                if (liveMotion.reduced) tween(Motion.REDUCED_MS) else Motion.page()
-            while (pillDots(moving, sinceRest())) {
-                pillDotsShown.animateTo(1f, spec)
-                // While they move the dots stay; the next change of mind starts this again.
-                if (moving) return@collectLatest
-                delay((PILL_DOTS_LINGER_MS - sinceRest()).coerceAtLeast(1L))
-            }
-            pillDotsShown.animateTo(0f, spec)
-        }
-    }
-
     fun openDrawer(search: Boolean = false) {
         focusSearch = search
         drawerEverOpened = true
@@ -2088,7 +2064,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             // Without the helper in this copy there is no Android page to send anybody to.
             GestureActions.LOCK -> if (!LockService.lock() && lockHelper) showSheet(HomeSheet.LockHelper)
             GestureActions.DRAWER -> openDrawer()
-            // The Search pill's search, its glass stretching out of the pill, with the keyboard up.
+            // The Search key's search, its glass stretching out of the key, with the keyboard up.
             GestureActions.SEARCH -> openSearch()
             GestureActions.TORCH -> if (!Torch.toggle(context)) {
                 Toast.makeText(context, "There is no torch Zenith can use on this phone", Toast.LENGTH_SHORT).show()
@@ -2521,7 +2497,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
             // see DrawerFrost.)
             // An open folder has the home screen out of focus behind it; it clears as the folder goes.
             folderUp != null && !folderMotion.closing -> 14.dp
-            // So has Search, open out of its pill; below Android 12 the blur does nothing, and the
+            // So has Search, open out of its key; below Android 12 the blur does nothing, and the
             // field's dim alone is behind it.
             searchOpen -> 16.dp
             // The liquid glass opening wants more of it than the card does.
@@ -3356,52 +3332,78 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                         }
                     }
                 },
-                // Search, a pill in the middle of the band between the page and the dock. There is no
-                // full-width bar any more, and no row of page dots: while the pages turn, and for a
-                // second after, the pill's words give way to the dots. Tapped, its glass stretches
-                // into the search field, which stands in its place until it has shrunk back into it.
+                // The page dots, on their own in the middle of the band between the page and the
+                // dock. Search is not here: it is the round key at the end of the dock, and with no
+                // dock it stands at the end of this band instead, under the page's last column.
+                // Tapped, its glass stretches into the search field, which stands in its place until
+                // it has shrunk back into it.
                 //
                 // For the five seconds something taken off the home screen can still be put back,
-                // Undo stands in the band in Search's place, and Search comes back when it goes. Over
-                // the foot of the page it covered the last row's names and icons; a little taller
-                // than the band, here it reaches only into the page's padding and the top of the
-                // dock's slab, and the band is drawn over the dock so the slab does not cut it off.
-                // Part of the home screen, it sinks, fades and softens with it as the drawer, a
+                // Undo stands in the band in the dots' place, and the dots come back when it goes.
+                // Over the foot of the page it covered the last row's names and icons; a little
+                // taller than the band, here it reaches only into the page's padding and the top of
+                // the dock's slab, and the band is drawn over the dock so the slab does not cut it
+                // off. Part of the home screen, it sinks, fades and softens with it as the drawer, a
                 // folder, an app or Settings comes over it.
                 searchBand = { band ->
                     // What Undo would take back: outside edit mode the one change left over, for a
                     // few seconds; edited, every change made, newest first, for as long as it lasts.
                     val undo by viewModel.undoable.collectAsState()
                     val undoShown = undo?.takeIf { editing != it.timed && !customising }
-                    // Edited, the pill stretches into the bar of controls; while something is
-                    // carried the bar draws back into the pill, which shows the pages, so the
-                    // dock is free to be dropped on.
+                    // Edited, the bar of controls grows in the dots' place; while something is
+                    // carried the bar draws back and the dots show the pages, so the dock is free
+                    // to be dropped on.
                     val barShown = editing && !drag.isDragging && !customising
+                    val dotsShown = !barShown && (undoShown == null || editing)
                     Box(band.zIndex(1f), contentAlignment = Alignment.Center) {
                         AnimatedVisibility(
-                            visible = !barShown && (undoShown == null || editing),
+                            visible = dotsShown,
                             enter = bandSwapIn(motion.reduced),
                             exit = bandSwapOut(motion.reduced),
                         ) {
-                            SearchPill(
-                                onOpen = { openSearch() },
-                                dots = { if (editing) 1f else pillDotsShown.value },
+                            PageDots(
                                 pageCount = pageCount,
                                 position = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
-                                // It arrives as the search bar did, moved on a layer, so its glass reads
-                                // the clock that moves it and keeps the wallpaper in place behind it.
-                                tracking = { arrivalClock.value },
                                 modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(com.gabriel.zenithui.data.HomeGeometry.SEARCH_BAND_DP.dp)
                                     .arriving(
                                         { arrivalClock.value }, { arrivalDepth.floatValue }, distance = 0.85f, from = 40.dp,
                                         style = settings.arrival, wave = { arrivalWave.value },
-                                    )
-                                    // Where it is, for the field to stretch out of and shrink back into.
-                                    .onGloballyPositioned { pillPlaced[0] = it }
-                                    // Not drawn while the field's glass is out of it, standing in its
-                                    // place; with movement reduced the field fades in over it instead.
-                                    .drawWithContent { if (!searchShown || motion.reduced) drawContent() },
+                                    ),
                             )
+                        }
+                        // With no dock, the Search key stands at the end of the band, under the
+                        // page's last column, giving way to Undo and the bar as the dots do.
+                        if (!settings.showDock) {
+                            val bandGeometry = drag.geometry
+                            AnimatedVisibility(
+                                visible = dotsShown,
+                                enter = bandSwapIn(motion.reduced),
+                                exit = bandSwapOut(motion.reduced),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                val keySize = com.gabriel.zenithui.data.HomeGeometry.SEARCH_BAND_KEY_DP.dp
+                                SearchKey(
+                                    size = keySize,
+                                    onOpen = { openSearch() },
+                                    enabled = !editing,
+                                    // It arrives with the band, moved on a layer, so its glass reads the
+                                    // clock that moves it and keeps the wallpaper in place behind it.
+                                    tracking = { arrivalClock.value },
+                                    modifier = Modifier
+                                        .atBandEnd(bandGeometry, keySize)
+                                        .arriving(
+                                            { arrivalClock.value }, { arrivalDepth.floatValue }, distance = 0.85f, from = 40.dp,
+                                            style = settings.arrival, wave = { arrivalWave.value },
+                                        )
+                                        // Where it is, for the field to stretch out of and shrink back into.
+                                        .onGloballyPositioned { keyPlaced[0] = it }
+                                        // Not drawn while the field's glass is out of it, standing in its
+                                        // place; with movement reduced the field fades in over it instead.
+                                        .drawWithContent { if (!searchShown || motion.reduced) drawContent() },
+                                )
+                            }
                         }
                         UndoPill(
                             what = undoShown?.label,
@@ -3485,8 +3487,15 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                             },
                             onBounds = { dockBounds = it },
                             onCentres = { dockCentres = it },
+                            // Search, the round key after its apps: where it is, for the field to
+                            // stretch out of and shrink back into, and not drawn while the field's
+                            // glass is out of it, standing in its place (with movement reduced the
+                            // field fades in over it instead).
+                            onSearch = { openSearch() },
+                            onSearchPlaced = { keyPlaced[0] = it },
+                            searchHidden = { searchShown && !motion.reduced },
                             // It spans the screen and stands its slab in from the edges itself, its apps
-                            // still under the page's columns.
+                            // under the page's columns while there is a column for each and the key.
                             modifier = room
                                 .arriving(
                                     { arrivalClock.value }, { arrivalDepth.floatValue }, distance = 1f, from = 56.dp,
@@ -3494,8 +3503,8 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                                 )
                                 .navigationBarsPadding()
                                 .padding(bottom = 10.dp),
-                            // It arrives moved on a layer, so its glass reads the clock that moves it and
-                            // keeps the wallpaper in place behind it, as Search's does.
+                            // It arrives moved on a layer, so its glass, and its key's, reads the clock
+                            // that moves it and keeps the wallpaper in place behind it.
                             tracking = { arrivalClock.value },
                         )
                         }
@@ -3504,7 +3513,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                         Spacer(room.navigationBarsPadding().height(10.dp))
                     }
                 },
-                // Nothing floats over the page: Undo stands in the band, in Search's place.
+                // Nothing floats over the page: Undo stands in the band, in the dots' place.
                 overlays = {},
             )
             }
@@ -3577,7 +3586,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         )
         }
 
-        // Undo is part of the home screen now, in Search's place in the band: see HomeLayout's searchBand.
+        // Undo is part of the home screen now, in the dots' place in the band: see HomeLayout's searchBand.
 
         if (drawerShown || drawerEverOpened) {
             // In the order chosen in Settings. By colour needs every icon's colour, worked out once.
@@ -3633,8 +3642,8 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
         }
 
         // ------------------------------------------------------------ search
-        // The pill stretched into a search field on the keyboard, over the home screen dimmed and
-        // softened behind it, until it has shrunk back into the pill. It finds what the drawer's
+        // The key stretched into a search field on the keyboard, over the home screen dimmed and
+        // softened behind it, until it has shrunk back into the key. It finds what the drawer's
         // search does, among the same apps: the hidden ones stay hidden, and work apps are found.
         if (searchShown) {
             val workApps by viewModel.workApps.collectAsState()
@@ -3648,7 +3657,7 @@ private fun HomeContent(viewModel: ZenithViewModel, wallpaperOffset: MutableStat
                 from = searchFrom,
                 apps = searchApps,
                 shortcuts = searchShortcuts,
-                // Out of the icon it found, as from the drawer, while the field goes back into the pill.
+                // Out of the icon it found, as from the drawer, while the field goes back into the key.
                 onOpenApp = { key ->
                     launchApp(key)
                     closeSearch()
